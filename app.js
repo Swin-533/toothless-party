@@ -10,6 +10,8 @@ err=document.querySelector('#error');
 let user,campaign,rows=[],secrets=[],tab='quest',
 channel,selected=null,link=false,editing=null,version=0;
 
+let boardInteracting=false;
+
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({
   '&':'&amp;',
   '<':'&lt;',
@@ -153,7 +155,7 @@ async function refresh(){
   rows=a;
   secrets=b;
 
-  if(!editing&&!document.querySelector('#board')?.hasPointerCapture?.(1)){
+  if(!editing && !boardInteracting){
     render()
   }
 }
@@ -198,7 +200,15 @@ function render(){
           <div
             class="note ${selected===x.id?'selected':''}"
             data-id="${x.id}"
-            style="left:${Number(x.meta.x)||0}px;top:${Number(x.meta.y)||0}px">
+            style="
+              left:${Number(x.meta.x)||0}px;
+              top:${Number(x.meta.y)||0}px;
+              width:${Number(x.meta.w)||180}px;
+              height:${Number(x.meta.h)||140}px;
+              box-sizing:border-box;
+              overflow:auto;
+              touch-action:none;
+            ">
 
             <b>${esc(x.title)}</b>
             <p>${esc(x.body)}</p>
@@ -467,122 +477,406 @@ app.addEventListener('click',e=>{
   })
 });
 
+
 function board(){
-  let b=document.querySelector('#board'),
-  svg=document.querySelector('#lines');
+
+  const b=document.querySelector('#board');
+  const svg=document.querySelector('#lines');
+
+  if(!b || !svg)return;
+
+  b.style.position='relative';
+  b.style.overflow='hidden';
+  b.style.touchAction='none';
+
+  svg.style.inset='0';
+  svg.style.pointerEvents='none';
+
+  const clamp=(v,min,max)=>
+    Math.max(min,Math.min(v,Math.max(min,max)));
 
   function draw(){
-    svg.innerHTML=rows.filter(x=>x.kind==='edge').map(x=>{
 
-      let a=b.querySelector(`[data-id="${x.meta.a}"]`),
-      c=b.querySelector(`[data-id="${x.meta.b}"]`);
+    const cards=new Map(
+      [...b.querySelectorAll('.note')]
+      .map(el=>[el.dataset.id,el])
+    );
 
-      return a&&c?`
-        <line
-          x1="${a.offsetLeft+75}"
-          y1="${a.offsetTop+8}"
-          x2="${c.offsetLeft+75}"
-          y2="${c.offsetTop+8}"
-          stroke="#c55b46"
-          stroke-width="2"/>
-      `:''
-    }).join('')
+    svg.innerHTML=rows
+      .filter(x=>x.kind==='edge')
+      .map(x=>{
+
+        const a=cards.get(x.meta.a);
+        const c=cards.get(x.meta.b);
+
+        if(!a || !c)return '';
+
+        return `
+          <line
+            x1="${a.offsetLeft+a.offsetWidth/2}"
+            y1="${a.offsetTop+a.offsetHeight/2}"
+            x2="${c.offsetLeft+c.offsetWidth/2}"
+            y2="${c.offsetTop+c.offsetHeight/2}"
+            stroke="#c55b46"
+            stroke-width="2"
+          />
+        `;
+
+      }).join('');
   }
 
   b.querySelectorAll('.note').forEach(el=>{
 
-    let x=rows.find(r=>r.id===el.dataset.id);
+    const x=rows.find(
+      r=>r.id===el.dataset.id
+    );
+
+    if(!x)return;
+
+    el.style.position='absolute';
+    el.style.cursor='grab';
+    el.style.userSelect='none';
+    el.style.touchAction='none';
+    el.style.boxSizing='border-box';
+    el.style.minWidth='0';
+    el.style.minHeight='0';
+    el.style.maxWidth='none';
+    el.style.maxHeight='none';
+    el.style.overflow='hidden';
+    el.style.paddingBottom='26px';
+
+    // Восстанавливаем сохранённые размеры.
+
+    el.style.width=clamp(
+      Number(x.meta.w)||180,
+      Math.min(120,b.clientWidth),
+      b.clientWidth
+    )+'px';
+
+    el.style.height=clamp(
+      Number(x.meta.h)||140,
+      Math.min(90,b.clientHeight),
+      b.clientHeight
+    )+'px';
+
+    el.style.left=clamp(
+      Number(x.meta.x)||0,
+      0,
+      b.clientWidth-el.offsetWidth
+    )+'px';
+
+    el.style.top=clamp(
+      Number(x.meta.y)||0,
+      0,
+      b.clientHeight-el.offsetHeight
+    )+'px';
+
+    // Прокручиваемое содержимое карточки.
+
+    const content=document.createElement('div');
+
+    content.style.height='100%';
+    content.style.overflow='auto';
+    content.style.overflowWrap='anywhere';
+
+    while(el.firstChild){
+      content.appendChild(el.firstChild);
+    }
+
+    el.appendChild(content);
+
+    // Создаём уголок изменения размера.
+
+    const handle=document.createElement('div');
+
+    handle.className='resize-handle';
+    handle.textContent='◢';
+    handle.title='Изменить размер';
+
+    Object.assign(handle.style,{
+      position:'absolute',
+      right:'0',
+      bottom:'0',
+      width:'24px',
+      height:'24px',
+      cursor:'nwse-resize',
+      background:'#bda477',
+      color:'#59432b',
+      textAlign:'center',
+      lineHeight:'24px',
+      fontSize:'17px',
+      touchAction:'none',
+      userSelect:'none',
+      zIndex:'5'
+    });
+
+    el.appendChild(handle);
 
     el.onpointerdown=e=>{
 
       if(e.target.closest('button'))return;
+      if(e.button!==0)return;
+      if(boardInteracting)return;
 
-      if(link){
+      const resizing=
+        e.target.closest('.resize-handle');
+
+      // Режим соединения карточек.
+
+      if(link && !resizing){
 
         if(!selected){
+
           selected=x.id;
-          render()
+          render();
+
         }else if(selected!==x.id){
 
           run(async()=>{
 
-            let edge=rows.find(r=>
-              r.kind==='edge'&&
-              [r.meta.a,r.meta.b].includes(selected)&&
+            const edge=rows.find(r=>
+              r.kind==='edge' &&
+              [r.meta.a,r.meta.b].includes(selected) &&
               [r.meta.a,r.meta.b].includes(x.id)
             );
 
             check(await(
-              edge?
-                db.from('entries').delete().eq('id',edge.id):
-
-                db.from('entries').insert({
-                  campaign:campaign.id,
-                  kind:'edge',
-                  meta:{
-                    a:selected,
-                    b:x.id
-                  }
-                })
+              edge
+                ? db.from('entries')
+                    .delete()
+                    .eq('id',edge.id)
+                : db.from('entries').insert({
+                    campaign:campaign.id,
+                    kind:'edge',
+                    meta:{
+                      a:selected,
+                      b:x.id
+                    }
+                  })
             ));
 
             selected=null;
-            await refresh()
-          })
+
+            await refresh();
+
+          });
         }
 
-        return
+        return;
       }
 
-      let sx=e.clientX,
-      sy=e.clientY,
-      ox=el.offsetLeft,
-      oy=el.offsetTop;
+      e.preventDefault();
 
-      el.setPointerCapture(e.pointerId);
+      boardInteracting=true;
 
-      el.onpointermove=v=>{
+      const pointer=e.pointerId;
 
-        el.style.left=Math.max(
-          0,
-          Math.min(
-            b.clientWidth-el.offsetWidth,
-            ox+v.clientX-sx
-          )
-        )+'px';
+      const startX=e.clientX;
+      const startY=e.clientY;
 
-        el.style.top=Math.max(
-          0,
-          Math.min(
-            b.clientHeight-el.offsetHeight,
-            oy+v.clientY-sy
-          )
-        )+'px';
+      const oldX=el.offsetLeft;
+      const oldY=el.offsetTop;
 
-        draw()
-      };
+      const oldW=el.offsetWidth;
+      const oldH=el.offsetHeight;
 
-      el.onpointerup=()=>{
+      el.style.zIndex='100';
 
-        el.onpointermove=null;
+      el.style.cursor=resizing
+        ?'nwse-resize'
+        :'grabbing';
 
-        run(async()=>{
+      el.setPointerCapture(pointer);
 
-          check(await db.from('entries').update({
-            meta:{
-              ...x.meta,
-              x:el.offsetLeft,
-              y:el.offsetTop
-            }
-          }).eq('id',x.id));
+      let frame=null;
+      let finished=false;
 
-          await refresh()
-        })
+      function move(v){
+
+        if(v.pointerId!==pointer)return;
+
+        const dx=v.clientX-startX;
+        const dy=v.clientY-startY;
+
+        if(frame!==null){
+          cancelAnimationFrame(frame);
+        }
+
+        frame=requestAnimationFrame(()=>{
+
+          if(resizing){
+
+            const maxW=b.clientWidth-oldX;
+            const maxH=b.clientHeight-oldY;
+
+            el.style.width=clamp(
+              oldW+dx,
+              Math.min(120,maxW),
+              maxW
+            )+'px';
+
+            el.style.height=clamp(
+              oldH+dy,
+              Math.min(90,maxH),
+              maxH
+            )+'px';
+
+          }else{
+
+            el.style.left=clamp(
+              oldX+dx,
+              0,
+              b.clientWidth-el.offsetWidth
+            )+'px';
+
+            el.style.top=clamp(
+              oldY+dy,
+              0,
+              b.clientHeight-el.offsetHeight
+            )+'px';
+
+          }
+
+          draw();
+
+          frame=null;
+
+        });
       }
-    }
+
+      async function finish(v){
+
+        if(v.pointerId!==pointer)return;
+        if(finished)return;
+
+        finished=true;
+
+        if(frame!==null){
+          cancelAnimationFrame(frame);
+          frame=null;
+        }
+
+        // Учитываем последнюю позицию указателя.
+
+        if(v.type==='pointerup'){
+
+          const dx=v.clientX-startX;
+          const dy=v.clientY-startY;
+
+          if(resizing){
+
+            const maxW=b.clientWidth-oldX;
+            const maxH=b.clientHeight-oldY;
+
+            el.style.width=clamp(
+              oldW+dx,
+              Math.min(120,maxW),
+              maxW
+            )+'px';
+
+            el.style.height=clamp(
+              oldH+dy,
+              Math.min(90,maxH),
+              maxH
+            )+'px';
+
+          }else{
+
+            el.style.left=clamp(
+              oldX+dx,
+              0,
+              b.clientWidth-el.offsetWidth
+            )+'px';
+
+            el.style.top=clamp(
+              oldY+dy,
+              0,
+              b.clientHeight-el.offsetHeight
+            )+'px';
+
+          }
+        }
+
+        el.removeEventListener(
+          'pointermove',move
+        );
+
+        el.removeEventListener(
+          'pointerup',finish
+        );
+
+        el.removeEventListener(
+          'pointercancel',finish
+        );
+
+        el.removeEventListener(
+          'lostpointercapture',finish
+        );
+
+        if(el.hasPointerCapture(pointer)){
+          el.releasePointerCapture(pointer);
+        }
+
+        el.style.cursor='grab';
+        el.style.zIndex='1';
+
+        draw();
+
+        const latest=rows.find(
+          r=>r.id===x.id
+        )||x;
+
+        const meta={
+          ...latest.meta,
+          x:el.offsetLeft,
+          y:el.offsetTop,
+          w:el.offsetWidth,
+          h:el.offsetHeight
+        };
+
+        try{
+
+          await run(async()=>{
+
+            check(
+              await db.from('entries')
+                .update({meta})
+                .eq('id',x.id)
+            );
+
+          });
+
+        }finally{
+
+          boardInteracting=false;
+
+          await run(refresh);
+
+        }
+      }
+
+      el.addEventListener(
+        'pointermove',move
+      );
+
+      el.addEventListener(
+        'pointerup',finish
+      );
+
+      el.addEventListener(
+        'pointercancel',finish
+      );
+
+      el.addEventListener(
+        'lostpointercapture',finish
+      );
+
+    };
+
   });
 
-  draw()
+  draw();
 }
+
 
 run(start);
