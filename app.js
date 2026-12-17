@@ -355,20 +355,6 @@ async function open(id){
   }
 
 
-    // События DELETE нельзя фильтровать
-    // по кампании в Postgres Changes.
-
-    ch.on('postgres_changes',{
-      event:'DELETE',
-      schema:'public',
-      table
-    },()=>{
-
-      if(current())scheduleRefresh();
-
-    });
-  }
-
   subscribeTable('entries');
 
   if(master()){
