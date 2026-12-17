@@ -222,6 +222,82 @@ async function lobby(){
 // ОТКРЫТИЕ КАМПАНИИ
 // ========================================
 
+
+function applyRealtime(table, payload) {
+
+  if (!campaign) return;
+
+  // При полной загрузке выполняем контрольную
+  // синхронизацию, чтобы не потерять изменения.
+  if (refreshFlight) {
+    refreshAgain = true;
+    return;
+  }
+
+  const cache = table === 'secrets'
+    ? secrets
+    : rows;
+
+  const type = payload.eventType;
+
+  if (type === 'DELETE') {
+
+    const id = payload.old?.id;
+
+    if (!id) {
+      scheduleRefresh();
+      return;
+    }
+
+    const index = cache.findIndex(
+      item => item.id === id
+    );
+
+    if (index === -1) return;
+
+    cache.splice(index, 1);
+
+  } else {
+
+    const record = payload.new;
+
+    if (!record?.id) {
+      scheduleRefresh();
+      return;
+    }
+
+    if (record.campaign !== campaign.id) {
+      return;
+    }
+
+    if (table === 'secrets' && !master()) {
+      return;
+    }
+
+    const index = cache.findIndex(
+      item => item.id === record.id
+    );
+
+    if (index === -1) {
+      cache.push(record);
+    } else {
+      cache[index] = record;
+    }
+
+    cache.sort((a, b) =>
+      String(a.created_at).localeCompare(
+        String(b.created_at)
+      )
+    );
+  }
+
+  // Не прерываем редактирование и перетаскивание.
+  if (editing || boardInteracting) return;
+
+  render();
+}
+
+
 async function open(id){
 
   await closeChannel();
@@ -244,21 +320,40 @@ async function open(id){
   const current=()=>
     generation===g && channel===ch;
 
-  function subscribeTable(table){
-
-    for(const event of ['INSERT','UPDATE']){
-
-      ch.on('postgres_changes',{
+  
+  function subscribeTable(table) {
+  
+    for (const event of ['INSERT', 'UPDATE']) {
+  
+      ch.on('postgres_changes', {
         event,
-        schema:'public',
+        schema: 'public',
         table,
-        filter:'campaign=eq.'+id
-      },()=>{
-
-        if(current())scheduleRefresh();
-
+        filter: 'campaign=eq.' + id
+  
+      }, payload => {
+  
+        if (!current()) return;
+  
+        applyRealtime(table, payload);
+  
       });
     }
+  
+    ch.on('postgres_changes', {
+      event: 'DELETE',
+      schema: 'public',
+      table
+  
+    }, payload => {
+  
+      if (!current()) return;
+  
+      applyRealtime(table, payload);
+  
+    });
+  }
+
 
     // События DELETE нельзя фильтровать
     // по кампании в Postgres Changes.
