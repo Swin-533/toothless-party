@@ -1092,8 +1092,13 @@ function cardMarkup(x){return `
               width:${Number(x.meta.w)||180}px;
               height:${Number(x.meta.h)||140}px;
               box-sizing:border-box;
-              overflow:auto;
+              overflow:hidden;
               touch-action:auto;
+              border-radius:14px;
+              background:#dfcda4;
+              color:#392b19;
+              border:1px solid #b59a6b;
+              box-shadow:3px 5px 12px #0008;
             ">
 
             <b>${esc(x.title)}</b>
@@ -1112,219 +1117,297 @@ function board(){
 
   const b=document.querySelector('#board');
   const svg=document.querySelector('#lines');
-
-  if(!b || !svg)return;
-
-  b.style.position='relative';
-  b.style.overflow='hidden';
-  b.style.touchAction='auto';
-
-  svg.style.inset='0';
-  svg.style.pointerEvents='none';
   const viewport=document.querySelector('#board-scroll');
   const stage=document.querySelector('#board-stage');
   const reset=document.querySelector('[data-zoom="reset"]');
-  let pinch=null, cancelDrag=null;
+
+  if(!b || !svg || !viewport || !stage || !reset)return;
+
+  // Большая виртуальная плоскость. Координаты в Supabase
+  // остаются прежними: origin только сдвигает их внутрь полотна.
+  const WORLD_W=6000;
+  const WORLD_H=4000;
+  const ORIGIN_X=2500;
+  const ORIGIN_Y=1700;
+
+  b.style.position='relative';
+  b.style.width=WORLD_W+'px';
+  b.style.height=WORLD_H+'px';
+  b.style.overflow='visible';
+  b.style.touchAction='auto';
+  b.style.transformOrigin='0 0';
+  b.style.background='radial-gradient(#65503a 1px,transparent 1px) 0 0/22px 22px,#29221b';
+
+  svg.style.position='absolute';
+  svg.style.left='0';
+  svg.style.top='0';
+  svg.style.width='100%';
+  svg.style.height='100%';
+  svg.style.overflow='visible';
+  svg.style.pointerEvents='none';
+
+  viewport.style.overflow='auto';
+  viewport.style.position='relative';
+  viewport.style.maxWidth='100%';
+  viewport.style.height='min(72vh,760px)';
+  viewport.style.minHeight='320px';
+  viewport.style.border='1px solid #756044';
+  viewport.style.borderRadius='12px';
+  viewport.style.background='#29221b';
+  viewport.style.touchAction='pan-x pan-y';
+  viewport.style.cursor='grab';
+
+  stage.style.position='relative';
+  stage.style.width=(WORLD_W*boardZoom)+'px';
+  stage.style.height=(WORLD_H*boardZoom)+'px';
+  stage.style.flex='none';
+
+  let pinch=null, cancelDrag=null, pan=null;
+  let wheelZooming=false;
+
   function zoomTo(value,cx,cy,anchor){
     const rect=viewport.getBoundingClientRect();
-    const px=cx-rect.left-viewport.clientLeft, py=cy-rect.top-viewport.clientTop;
+    const px=cx-rect.left-viewport.clientLeft;
+    const py=cy-rect.top-viewport.clientTop;
     const ax=anchor?.x ?? (viewport.scrollLeft+px)/boardZoom;
     const ay=anchor?.y ?? (viewport.scrollTop+py)/boardZoom;
+
     boardZoom=Math.max(.35,Math.min(2.5,value));
-    stage.style.width=(1000*boardZoom)+'px';
-    stage.style.height=(800*boardZoom)+'px';
+
+    stage.style.width=(WORLD_W*boardZoom)+'px';
+    stage.style.height=(WORLD_H*boardZoom)+'px';
     b.style.transform=`scale(${boardZoom})`;
     reset.textContent=Math.round(boardZoom*100)+'%';
+
     viewport.scrollLeft=ax*boardZoom-px;
     viewport.scrollTop=ay*boardZoom-py;
   }
-  const center=()=>{const r=viewport.getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2];};
-  zoomTo(boardZoom,...center());
+
+  const center=()=>{
+    const r=viewport.getBoundingClientRect();
+    return [r.left+r.width/2,r.top+r.height/2];
+  };
+
+  b.style.transform=`scale(${boardZoom})`;
+  stage.style.width=(WORLD_W*boardZoom)+'px';
+  stage.style.height=(WORLD_H*boardZoom)+'px';
+  reset.textContent=Math.round(boardZoom*100)+'%';
+
+  // Первый показ: камера смотрит на область, где находятся
+  // карточки со старыми координатами (около x=20, y=20).
+  if(!viewport.dataset.cameraInitialized){
+    requestAnimationFrame(()=>{
+      if(!viewport.isConnected)return;
+      viewport.scrollLeft=Math.max(0,ORIGIN_X*boardZoom-viewport.clientWidth/2);
+      viewport.scrollTop=Math.max(0,ORIGIN_Y*boardZoom-viewport.clientHeight/2);
+      viewport.dataset.cameraInitialized='1';
+    });
+  }
+
   document.querySelectorAll('[data-zoom]').forEach(btn=>btn.onclick=()=>{
     if(boardInteracting)return;
-    zoomTo(btn.dataset.zoom==='reset'?1:boardZoom*(btn.dataset.zoom==='in'?1.2:1/1.2),...center());
+    zoomTo(
+      btn.dataset.zoom==='reset'?1:
+      boardZoom*(btn.dataset.zoom==='in'?1.2:1/1.2),
+      ...center()
+    );
   });
-  function geometry(t){const a=t[0],c=t[1];return {x:(a.clientX+c.clientX)/2,y:(a.clientY+c.clientY)/2,d:Math.max(1,Math.hypot(a.clientX-c.clientX,a.clientY-c.clientY))};}
+
+  // Колёсико над доской масштабирует от позиции курсора.
+  viewport.addEventListener('wheel',e=>{
+    e.preventDefault();
+    if(boardInteracting)return;
+    const factor=Math.exp(-e.deltaY*0.0015);
+    zoomTo(boardZoom*factor,e.clientX,e.clientY);
+  },{passive:false});
+
+  // Ctrl+0 возвращает масштаб к 100%, когда фокус на доске.
+  viewport.tabIndex=0;
+  viewport.addEventListener('pointerdown',()=>{
+    viewport.focus({preventScroll:true});
+  });
+  viewport.addEventListener('keydown',e=>{
+    if(e.ctrlKey && (e.key==='0' || e.code==='Digit0')){
+      e.preventDefault();
+      zoomTo(1,...center());
+    }
+  });
+
+  function geometry(t){
+    const a=t[0],c=t[1];
+    return {
+      x:(a.clientX+c.clientX)/2,
+      y:(a.clientY+c.clientY)/2,
+      d:Math.max(1,Math.hypot(a.clientX-c.clientX,a.clientY-c.clientY))
+    };
+  }
+
   viewport.addEventListener('touchstart',e=>{
     if(e.touches.length<2)return;
     e.preventDefault();
     if(cancelDrag)cancelDrag();
+    if(pan){pan=null;boardInteracting=false;}
     const g=geometry(e.touches),r=viewport.getBoundingClientRect();
-    pinch={d:g.d,z:boardZoom,x:(viewport.scrollLeft+g.x-r.left-viewport.clientLeft)/boardZoom,y:(viewport.scrollTop+g.y-r.top-viewport.clientTop)/boardZoom};
+    pinch={
+      d:g.d,z:boardZoom,
+      x:(viewport.scrollLeft+g.x-r.left-viewport.clientLeft)/boardZoom,
+      y:(viewport.scrollTop+g.y-r.top-viewport.clientTop)/boardZoom
+    };
   },{passive:false});
+
   viewport.addEventListener('touchmove',e=>{
     if(!pinch)return;
-    e.preventDefault();
     if(e.touches.length<2)return;
+    e.preventDefault();
     const g=geometry(e.touches);
     zoomTo(pinch.z*g.d/pinch.d,g.x,g.y,pinch);
   },{passive:false});
-  for(const type of ['touchend','touchcancel'])viewport.addEventListener(type,e=>{if(e.touches.length===0)pinch=null;});
 
-
-  const clamp=(v,min,max)=>
-
-    Math.max(
-      min,
-      Math.min(v,Math.max(min,max))
-    );
-
-  // Отрисовка связей.
-
-  function draw(){
-
-    const cards=new Map(
-
-      [...b.querySelectorAll('.note')]
-        .map(el=>[el.dataset.id,el])
-
-    );
-
-    svg.innerHTML=rows
-
-      .filter(x=>x.kind==='edge')
-
-      .map(x=>{
-
-        const a=cards.get(x.meta.a);
-        const c=cards.get(x.meta.b);
-
-        if(!a || !c)return '';
-
-        return `
-
-          <line
-
-            x1="${a.offsetLeft+a.offsetWidth/2}"
-
-            y1="${a.offsetTop+a.offsetHeight/2}"
-
-            x2="${c.offsetLeft+c.offsetWidth/2}"
-
-            y2="${c.offsetTop+c.offsetHeight/2}"
-
-            stroke="#c55b46"
-
-            stroke-width="2"
-
-          />
-
-        `;
-
-      }).join('');
+  for(const type of ['touchend','touchcancel']){
+    viewport.addEventListener(type,e=>{
+      if(e.touches.length===0)pinch=null;
+    });
   }
 
+  // Перемещение камеры средней кнопкой мыши по пустой области.
+  viewport.addEventListener('pointerdown',e=>{
+    if(e.pointerType!=='mouse' || e.button!==1)return;
+    if(e.target.closest('.note'))return;
+    e.preventDefault();
+    pan={id:e.pointerId,x:e.clientX,y:e.clientY,left:viewport.scrollLeft,top:viewport.scrollTop};
+    viewport.setPointerCapture(e.pointerId);
+    viewport.style.cursor='grabbing';
+  });
+
+  viewport.addEventListener('pointermove',e=>{
+    if(!pan || e.pointerId!==pan.id)return;
+    viewport.scrollLeft=pan.left-(e.clientX-pan.x);
+    viewport.scrollTop=pan.top-(e.clientY-pan.y);
+  });
+
+  const finishPan=e=>{
+    if(!pan || (e.pointerId!==undefined && e.pointerId!==pan.id))return;
+    pan=null;
+    viewport.style.cursor='grab';
+  };
+  viewport.addEventListener('pointerup',finishPan);
+  viewport.addEventListener('pointercancel',finishPan);
+  viewport.addEventListener('lostpointercapture',finishPan);
+  viewport.addEventListener('auxclick',e=>{
+    if(e.button===1)e.preventDefault();
+  });
+
+  const clamp=(v,min,max)=>Math.max(min,Math.min(v,Math.max(min,max)));
+
+  function draw(){
+    const cards=new Map(
+      [...b.querySelectorAll('.note')].map(el=>[el.dataset.id,el])
+    );
+    svg.innerHTML=rows.filter(x=>x.kind==='edge').map(x=>{
+      const a=cards.get(x.meta.a);
+      const c=cards.get(x.meta.b);
+      if(!a || !c)return '';
+      return `<line
+        x1="${a.offsetLeft+a.offsetWidth/2}"
+        y1="${a.offsetTop+a.offsetHeight/2}"
+        x2="${c.offsetLeft+c.offsetWidth/2}"
+        y2="${c.offsetTop+c.offsetHeight/2}"
+        stroke="#c55b46" stroke-width="3" stroke-linecap="round"/>`;
+    }).join('');
+  }
+
+  function worldX(x){return (Number(x.meta.x)||0)+ORIGIN_X;}
+  function worldY(x){return (Number(x.meta.y)||0)+ORIGIN_Y;}
+
   function position(el,x){
-    // Восстановление размеров.
-
-    el.style.width=clamp(
-
-      Number(x.meta.w)||180,
-
-      Math.min(120,b.clientWidth),
-
-      b.clientWidth
-
-    )+'px';
-
-    el.style.height=clamp(
-
-      Number(x.meta.h)||140,
-
-      Math.min(140,b.clientHeight),
-
-      b.clientHeight
-
-    )+'px';
-
-    // Восстановление координат.
-
-    el.style.left=clamp(
-
-      Number(x.meta.x)||0,
-
-      0,
-
-      b.clientWidth-el.offsetWidth
-
-    )+'px';
-
-    el.style.top=clamp(
-
-      Number(x.meta.y)||0,
-
-      0,
-
-      b.clientHeight-el.offsetHeight
-
-    )+'px';
-
+    el.style.width=clamp(Number(x.meta.w)||180,120,WORLD_W-20)+'px';
+    el.style.height=clamp(Number(x.meta.h)||140,90,WORLD_H-20)+'px';
+    el.style.left=clamp(worldX(x),0,WORLD_W-el.offsetWidth)+'px';
+    el.style.top=clamp(worldY(x),0,WORLD_H-el.offsetHeight)+'px';
   }
 
   function setup(el){
-
-    const x=rows.find(
-      r=>r.id===el.dataset.id
-    );
-
+    const x=rows.find(r=>r.id===el.dataset.id);
     if(!x)return;
 
     Object.assign(el.style,{
-
       position:'absolute',
       cursor:'grab',
       userSelect:'none',
       touchAction:'auto',
       boxSizing:'border-box',
-      minWidth:'0',
-      minHeight:'0',
+      minWidth:'120px',
+      minHeight:'90px',
       maxWidth:'none',
       maxHeight:'none',
       overflow:'hidden',
-      paddingBottom:'46px'
-
+      padding:'0',
+      borderRadius:'14px',
+      background:'#dfcda4',
+      color:'#392b19',
+      border:'1px solid #b59a6b',
+      boxShadow:'3px 5px 12px #0008'
     });
 
     position(el,x);
 
-    // Прокручиваемое содержимое.
-
     const content=document.createElement('div');
+    Object.assign(content.style,{
+      height:'calc(100% - 44px)',
+      overflow:'auto',
+      overflowWrap:'anywhere',
+      padding:'10px 13px',
+      touchAction:'pan-y',
+      userSelect:'text',
+      color:'#392b19'
+    });
 
-    content.style.height='100%';
-    content.style.touchAction='pan-y';
-    content.style.overflow='auto';
-    content.style.overflowWrap='anywhere';
-
-    while(el.firstChild){
-
-      content.appendChild(el.firstChild);
-
-    }
+    while(el.firstChild)content.appendChild(el.firstChild);
 
     const heading=content.querySelector('b');
     heading.classList.add('drag-handle');
+    Object.assign(heading.style,{
+      display:'flex',
+      alignItems:'center',
+      minHeight:'44px',
+      boxSizing:'border-box',
+      margin:'0',
+      padding:'8px 12px 8px 42px',
+      borderRadius:'12px',
+      backgroundColor:'#a68c5c',
+      color:'#392b19',
+      fontFamily:'Georgia,serif',
+      fontWeight:'700',
+      fontSize:'17px',
+      lineHeight:'1.2',
+      cursor:'grab',
+      userSelect:'none',
+      touchAction:'none',
+      backgroundImage:[
+        'radial-gradient(circle,#392b19 2px,transparent 2.5px) 13px 11px/7px 7px no-repeat',
+        'radial-gradient(circle,#392b19 2px,transparent 2.5px) 13px 18px/7px 7px no-repeat',
+        'radial-gradient(circle,#392b19 2px,transparent 2.5px) 13px 25px/7px 7px no-repeat',
+        'radial-gradient(circle,#392b19 2px,transparent 2.5px) 20px 11px/7px 7px no-repeat',
+        'radial-gradient(circle,#392b19 2px,transparent 2.5px) 20px 18px/7px 7px no-repeat',
+        'radial-gradient(circle,#392b19 2px,transparent 2.5px) 20px 25px/7px 7px no-repeat'
+      ].join(',')
+    });
+
+    // Заголовок — отдельная зона захвата, без лишних декоративных точек.
     el.appendChild(heading);
     el.appendChild(content);
-    content.style.height='calc(100% - 44px)';
-
-    // Уголок изменения размера.
 
     const handle=document.createElement('div');
-
     handle.className='resize-handle';
-
     handle.textContent='◢';
-
     handle.title='Изменить размер';
-
     Object.assign(handle.style,{
-
       position:'absolute',
       right:'0',
       bottom:'0',
       width:'44px',
       height:'44px',
+      borderRadius:'0 0 13px 0',
       cursor:'nwse-resize',
       background:'#bda477',
       color:'#59432b',
@@ -1334,276 +1417,125 @@ function board(){
       touchAction:'none',
       userSelect:'none',
       zIndex:'5'
-
     });
-
     el.appendChild(handle);
 
-    // Начало взаимодействия.
-
     el.onpointerdown=e=>{
-
       if(e.target.closest('button'))return;
-
       if(!e.isPrimary || (e.pointerType==='mouse' && e.button!==0))return;
-
       if(boardInteracting || busy || editing || pinch)return;
 
-      const resizing=
-
-        e.target.closest('.resize-handle');
-
+      const resizing=e.target.closest('.resize-handle');
       if(!resizing && !e.target.closest('.drag-handle'))return;
 
-      // Соединение карточек.
-
       if(link && !resizing){
-
         if(!selected){
-
           selected=x.id;
-
           render();
-
         }else if(selected!==x.id){
-
           action(async()=>{
-
             const edge=rows.find(r=>
-
               r.kind==='edge' &&
-
               [r.meta.a,r.meta.b].includes(selected) &&
-
               [r.meta.a,r.meta.b].includes(x.id)
-
             );
-
             check(await(
-
               edge
-
-                ?db.from('entries')
-                    .delete()
-                    .eq('id',edge.id)
-
+                ?db.from('entries').delete().eq('id',edge.id)
                 :db.from('entries').insert({
-
-                    campaign:campaign.id,
-                    kind:'edge',
-
-                    meta:{
-                      a:selected,
-                      b:x.id
-                    }
-
-                  })
-
+                  campaign:campaign.id,kind:'edge',
+                  meta:{a:selected,b:x.id}
+                })
             ));
-
             selected=null;
-
             await refresh();
-
           });
-
         }
-
         return;
       }
 
       e.preventDefault();
-
       boardInteracting=true;
 
       const pointer=e.pointerId;
-
-      const startX=e.clientX;
-      const startY=e.clientY;
-
-      const oldX=el.offsetLeft;
-      const oldY=el.offsetTop;
-
-      const oldW=el.offsetWidth;
-      const oldH=el.offsetHeight;
+      const startX=e.clientX,startY=e.clientY;
+      const oldX=el.offsetLeft,oldY=el.offsetTop;
+      const oldW=el.offsetWidth,oldH=el.offsetHeight;
 
       el.style.zIndex='100';
-
-      el.style.cursor=resizing
-
-        ?'nwse-resize'
-
-        :'grabbing';
-
+      el.style.cursor=resizing?'nwse-resize':'grabbing';
       el.setPointerCapture(pointer);
 
-      let frame=null;
-      let finished=false;
-
-      // Изменение координат или размеров.
+      let frame=null,finished=false;
 
       function applyPosition(dx,dy){
-
         if(resizing){
-
-          const maxW=b.clientWidth-oldX;
-
-          const maxH=b.clientHeight-oldY;
-
-          el.style.width=clamp(
-
-            oldW+dx,
-
-            Math.min(120,maxW),
-
-            maxW
-
-          )+'px';
-
-          el.style.height=clamp(
-
-            oldH+dy,
-
-            Math.min(140,maxH),
-
-            maxH
-
-          )+'px';
-
+          const maxW=WORLD_W-oldX,maxH=WORLD_H-oldY;
+          el.style.width=clamp(oldW+dx,120,maxW)+'px';
+          el.style.height=clamp(oldH+dy,90,maxH)+'px';
         }else{
-
-          el.style.left=clamp(
-
-            oldX+dx,
-
-            0,
-
-            b.clientWidth-el.offsetWidth
-
-          )+'px';
-
-          el.style.top=clamp(
-
-            oldY+dy,
-
-            0,
-
-            b.clientHeight-el.offsetHeight
-
-          )+'px';
-
+          el.style.left=clamp(oldX+dx,0,WORLD_W-el.offsetWidth)+'px';
+          el.style.top=clamp(oldY+dy,0,WORLD_H-el.offsetHeight)+'px';
         }
-
         draw();
-
       }
-
-      // Плавное перемещение.
 
       function move(v){
-
         if(v.pointerId!==pointer)return;
-
         const dx=(v.clientX-startX)/boardZoom;
-
         const dy=(v.clientY-startY)/boardZoom;
-
-        if(frame!==null){
-
-          cancelAnimationFrame(frame);
-
-        }
-
+        if(frame!==null)cancelAnimationFrame(frame);
         frame=requestAnimationFrame(()=>{
-
           applyPosition(dx,dy);
-
           frame=null;
-
         });
-
       }
 
-      // Завершение перемещения.
-
       async function finish(v){
-
-        if(v.pointerId!==pointer)return;
-
-        if(finished)return;
-
+        if(v.pointerId!==pointer || finished)return;
         finished=true;
         cancelDrag=null;
 
         if(frame!==null){
-
           cancelAnimationFrame(frame);
-
           frame=null;
-
         }
 
         if(v.type==='pointerup'){
-
-          applyPosition(
-
-            (v.clientX-startX)/boardZoom,
-
-            (v.clientY-startY)/boardZoom
-
-          );
-
+          applyPosition((v.clientX-startX)/boardZoom,(v.clientY-startY)/boardZoom);
         }
 
-        el.removeEventListener(
-          'pointermove',move
-        );
+        el.removeEventListener('pointermove',move);
+        el.removeEventListener('pointerup',finish);
+        el.removeEventListener('pointercancel',finish);
+        el.removeEventListener('lostpointercapture',finish);
 
-        el.removeEventListener(
-          'pointerup',finish
-        );
-
-        el.removeEventListener(
-          'pointercancel',finish
-        );
-
-        el.removeEventListener(
-          'lostpointercapture',finish
-        );
-
-        if(el.hasPointerCapture(pointer)){
-
-          el.releasePointerCapture(pointer);
-
-        }
+        if(el.hasPointerCapture(pointer))el.releasePointerCapture(pointer);
 
         el.style.cursor='grab';
-
         el.style.zIndex='1';
-
         draw();
 
-        const latest=rows.find(
-
-          r=>r.id===x.id
-
-        );
+        const latest=rows.find(r=>r.id===x.id);
         if(!latest){boardInteracting=false;paint();return;}
 
         const meta={
-
           ...latest.meta,
-
-          ...(resizing ? {w:el.offsetWidth,h:el.offsetHeight} : {x:el.offsetLeft,y:el.offsetTop})
-
+          ...(resizing
+            ?{w:el.offsetWidth,h:el.offsetHeight}
+            :{x:el.offsetLeft-ORIGIN_X,y:el.offsetTop-ORIGIN_Y})
         };
 
         try{
-          if(v.type==='pointerup' && (oldX!==el.offsetLeft || oldY!==el.offsetTop || oldW!==el.offsetWidth || oldH!==el.offsetHeight)){
-            const saved=check(await db.from('entries').update({meta})
-              .eq('id',x.id).eq('campaign',campaign.id).select().single());
+          if(v.type==='pointerup' &&
+             (oldX!==el.offsetLeft || oldY!==el.offsetTop ||
+              oldW!==el.offsetWidth || oldH!==el.offsetHeight)){
+            const saved=check(await db.from('entries')
+              .update({meta})
+              .eq('id',x.id)
+              .eq('campaign',campaign.id)
+              .select().single());
             mergeRecord('entries',saved);
-            // Reconcile if an incoming event overlapped this write.
             if(refreshFlight)refreshAgain=true;
           }
         }catch(e){
@@ -1613,36 +1545,24 @@ function board(){
           boardInteracting=false;
           paint();
         }
-
       }
 
       cancelDrag=()=>finish({pointerId:pointer,type:'pointercancel'});
-      el.addEventListener(
-        'pointermove',move
-      );
-
-      el.addEventListener(
-        'pointerup',finish
-      );
-
-      el.addEventListener(
-        'pointercancel',finish
-      );
-
-      el.addEventListener(
-        'lostpointercapture',finish
-      );
-
+      el.addEventListener('pointermove',move);
+      el.addEventListener('pointerup',finish);
+      el.addEventListener('pointercancel',finish);
+      el.addEventListener('lostpointercapture',finish);
     };
-
   }
 
   function reconcile(){
     const notes=rows.filter(r=>r.kind==='note');
     const existing=new Map([...b.querySelectorAll('.note')].map(el=>[el.dataset.id,el]));
     const ids=new Set(notes.map(r=>r.id));
+
     for(const [id,el] of existing)if(!ids.has(id))el.remove();
     if(selected && !ids.has(selected))selected=null;
+
     for(const x of notes){
       let el=existing.get(x.id);
       if(!el){
@@ -1651,17 +1571,18 @@ function board(){
         setup(el);
       }
       el.classList.toggle('selected',selected===x.id);
-      const title=el.querySelector('b'),body=el.querySelector('p');
+      const title=el.querySelector('b');
+      const body=el.querySelector('p');
       if(title.textContent!==String(x.title??''))title.textContent=x.title??'';
       if(body.textContent!==String(x.body??''))body.textContent=x.body??'';
       position(el,x);
     }
     draw();
   }
+
   b.querySelectorAll('.note').forEach(setup);
   syncBoard=reconcile;
   draw();
-
 }
 
 // ========================================

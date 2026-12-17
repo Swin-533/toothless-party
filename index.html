@@ -1,7 +1,56 @@
-<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Хроники Беззубой партии</title><style>
-*{box-sizing:border-box}body{margin:0;background:#191713;color:#e5d6b7;font:16px Georgia,serif}header,main{max-width:1000px;margin:auto;padding:22px}header{border-bottom:1px solid #756044}h1{color:#d8b77c}button,input,textarea,select{font:inherit;padding:10px;border:1px solid #756044;border-radius:5px;background:#30291f;color:#f1dfbf}button{cursor:pointer;margin:4px}input,textarea{width:100%;margin:5px 0}textarea{min-height:100px}article,form{padding:18px;border:1px solid #5b4931;border-radius:8px;margin:12px 0;background:#252119}small{color:#b9a17c}nav{display:flex;flex-wrap:wrap}#board{height:480px;position:relative;overflow:hidden;background:radial-gradient(#65503a 1px,transparent 1px) 0 0/18px 18px,#29221b;touch-action:auto}.note{position:absolute;width:150px;padding:12px;background:#dfcda4;color:#392b19;box-shadow:3px 4px 8px #0008;touch-action:auto;overflow-wrap:anywhere}.note button{font-size:12px;padding:4px}.paper{background:#e2d2ae;color:#392b19}#error{color:#ffb6a4;white-space:pre-wrap} .selected{outline:3px solid orange}
-
-header,main{width:100%;min-width:0}h1{font-size:clamp(24px,5vw,36px);overflow-wrap:anywhere}#status,article,form{overflow-wrap:anywhere}button{min-height:44px;max-width:100%;white-space:normal}input,textarea,select{max-width:100%;font-size:16px}#board-scroll{width:100%;height: min(65vh,600px);min-height:240px;overflow:auto;overscroll-behavior:contain;touch-action:pan-x pan-y;border:1px solid #756044}#board{width:1000px;height:800px;min-width:1000px;touch-action:auto}.note{touch-action:auto}.drag-handle{display:block;height:44px;overflow:hidden;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}.resize-handle{touch-action:none}.note button{min-width:44px;min-height:44px}.note p{white-space:pre-wrap}#app>div:not(#board-scroll){min-width:0} @media(max-width:600px){header,main{padding:12px}nav{display:grid;grid-template-columns:1fr;gap:4px}nav button{margin:0;width:100%}article,form{padding:12px}#app>div[style*="display:flex"]{flex-wrap:wrap}#board-scroll{height:60vh}button{font-size:16px}} 
-
-#board-stage{position:relative;overflow:hidden;flex:none;width:1000px;height:800px}#board{transform-origin:0 0}.zoom-tools{display:flex;align-items:center;gap:4px}.zoom-tools button{min-width:44px}.note .drag-handle{display:flex;align-items:center;gap:8px;background:#a98e60;color:#392b19;border-radius:6px;padding:8px 10px;font-weight:700;line-height:1.15;height:44px;overflow:hidden}.drag-handle::before{content:'';flex:0 0 12px;width:12px;height:20px;background:radial-gradient(circle,#392b19 2px,transparent 2.5px) 0 0/6px 6px;background-repeat:repeat}.note .drag-handle{font-family:Georgia,serif}
-</style><header><small>ЛЕТОПИСЬ ПРИКЛЮЧЕНИЙ</small><h1>Хроники Беззубой партии</h1><div id="status"></div></header><main><div id="error" role="alert"></div><div id="app"></div></main><script type="module" src="app.js"></script></html>
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Хроники Беззубой партии</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark}
+body{margin:0;background:#191713;color:#e5d6b7;font:16px Georgia,serif}
+header,main{max-width:1100px;margin:auto;padding:22px}
+header{border-bottom:1px solid #756044}
+h1{color:#d8b77c}
+button,input,textarea,select{font:inherit;padding:10px;border:1px solid #756044;border-radius:8px;background:#30291f;color:#f1dfbf}
+button{cursor:pointer;margin:4px;min-height:42px}
+button:hover{background:#403528}
+input,textarea,select{width:100%;margin:5px 0}
+textarea{min-height:100px}
+article,form{padding:18px;border:1px solid #5b4931;border-radius:12px;margin:12px 0;background:#252119}
+small{color:#b9a17c}
+nav{display:flex;flex-wrap:wrap;gap:4px}
+#board-scroll{width:100%;height:min(72vh,760px);min-height:320px;overflow:auto;position:relative;border:1px solid #756044;border-radius:12px;background:#29221b;overscroll-behavior:contain}
+#board-stage{position:relative;flex:none}
+#board{position:relative;transform-origin:0 0;overflow:visible}
+.note{position:absolute;box-sizing:border-box;border-radius:14px;background:#dfcda4;color:#392b19;border:1px solid #b59a6b;box-shadow:3px 5px 12px #0008;overflow:hidden;overflow-wrap:anywhere}
+.note button{font-size:12px;padding:4px;min-height:30px}
+.drag-handle{border-radius:12px}
+.resize-handle{border-radius:0 0 13px 0}
+.zoom-tools{display:flex;align-items:center;gap:6px;position:sticky;left:0;z-index:20;margin:8px 0}
+.zoom-tools button{min-width:44px}
+.paper{background:#e2d2ae;color:#392b19}
+#error{color:#ffb6a4;white-space:pre-wrap}
+.selected{outline:3px solid orange}
+@media(max-width:700px){
+ header,main{padding:14px}
+ h1{font-size:1.75rem}
+ nav{display:grid;grid-template-columns:1fr}
+ nav button{width:100%;margin:2px 0}
+ #board-scroll{height:68vh;min-height:300px}
+ article,form{padding:13px}
+}
+</style>
+</head>
+<body>
+<header>
+  <small>ЛЕТОПИСЬ ПРИКЛЮЧЕНИЙ</small>
+  <h1>Хроники Беззубой партии</h1>
+  <div id="status"></div>
+</header>
+<main>
+  <div id="error" role="alert"></div>
+  <div id="app"></div>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>
