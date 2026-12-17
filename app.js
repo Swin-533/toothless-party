@@ -1166,8 +1166,9 @@ function board(){
   // ======================================
   
 
+
   // ======================================
-  // НАВИГАЦИЯ ПКМ И СРЕДНЕЙ КНОПКОЙ
+  // НАВИГАЦИЯ ЛКМ ПО СВОБОДНОЙ ДОСКЕ
   // ======================================
 
   if(boardPanCleanup)boardPanCleanup();
@@ -1176,7 +1177,6 @@ function board(){
   const panSignal=panController.signal;
 
   let panActive=false;
-  let panButton=null;
   let startX=0;
   let startY=0;
   let startScrollX=0;
@@ -1185,7 +1185,6 @@ function board(){
   function stopPan(){
 
     panActive=false;
-    panButton=null;
     pan=null;
 
     viewport.style.cursor='grab';
@@ -1202,33 +1201,22 @@ function board(){
 
   };
 
-  // Отключаем контекстное меню.
+  // Начало навигации ЛКМ.
 
-  document.addEventListener('contextmenu',e=>{
+  viewport.addEventListener('mousedown',e=>{
 
-    if(viewport.contains(e.target)){
-      e.preventDefault();
-    }
+    if(e.button!==0)return;
 
-  },{capture:true,signal:panSignal});
-
-  // Начало перемещения.
-
-  document.addEventListener('mousedown',e=>{
-
-    if(!viewport.contains(e.target))return;
-
-    if(e.button!==2 && e.button!==1)return;
+    // Не мешаем перетаскиванию карточек.
+    if(e.target.closest('.note'))return;
 
     if(e.target.closest(
-      'button,input,textarea,select,.resize-handle'
+      'button,input,textarea,select'
     ))return;
 
     e.preventDefault();
-    e.stopPropagation();
 
     panActive=true;
-    panButton=e.button;
 
     startX=e.clientX;
     startY=e.clientY;
@@ -1236,7 +1224,7 @@ function board(){
     startScrollX=viewport.scrollLeft;
     startScrollY=viewport.scrollTop;
 
-    pan={button:e.button};
+    pan={button:0};
 
     viewport.style.cursor='grabbing';
 
@@ -1244,7 +1232,7 @@ function board(){
 
   },{capture:true,signal:panSignal});
 
-  // Перемещение доски.
+  // Движение доски.
 
   document.addEventListener('mousemove',e=>{
 
@@ -1260,13 +1248,11 @@ function board(){
 
   },{capture:true,passive:false,signal:panSignal});
 
-  // Остановка при отпускании нужной кнопки.
+  // Завершение навигации.
 
   document.addEventListener('mouseup',e=>{
 
-    if(!panActive)return;
-
-    if(e.button===panButton){
+    if(e.button===0&&panActive){
       stopPan();
     }
 
@@ -1275,6 +1261,7 @@ function board(){
   window.addEventListener('blur',stopPan,{
     signal:panSignal
   });
+
 
 
 
