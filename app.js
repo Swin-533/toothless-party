@@ -1269,18 +1269,23 @@ function board(){
     });
   }
 
-  // Перемещение камеры средней кнопкой мыши по пустой области.
+  // Навигация по доске: зажать ПКМ или среднюю кнопку
+  // и двигать мышь. Работает и поверх карточек.
+  viewport.addEventListener('contextmenu',e=>e.preventDefault());
+
   viewport.addEventListener('pointerdown',e=>{
-    if(e.pointerType!=='mouse' || e.button!==1)return;
-    if(e.target.closest('.note'))return;
+    if(e.pointerType!=='mouse' || ![1,2].includes(e.button))return;
+    if(e.target.closest('button,input,textarea,select,.resize-handle'))return;
     e.preventDefault();
-    pan={id:e.pointerId,x:e.clientX,y:e.clientY,left:viewport.scrollLeft,top:viewport.scrollTop};
+    pan={id:e.pointerId,button:e.button,x:e.clientX,y:e.clientY,
+      left:viewport.scrollLeft,top:viewport.scrollTop};
     viewport.setPointerCapture(e.pointerId);
     viewport.style.cursor='grabbing';
   });
 
   viewport.addEventListener('pointermove',e=>{
     if(!pan || e.pointerId!==pan.id)return;
+    e.preventDefault();
     viewport.scrollLeft=pan.left-(e.clientX-pan.x);
     viewport.scrollTop=pan.top-(e.clientY-pan.y);
   });
@@ -1352,12 +1357,21 @@ function board(){
     position(el,x);
 
     const content=document.createElement('div');
+    // Контент занимает отдельную область слева от ручки изменения размера.
+    // Правая полоса зарезервирована под ручку и не содержит скроллбар.
     Object.assign(content.style,{
+      position:'absolute',
+      left:'0',
+      top:'44px',
+      width:'calc(100% - 38px)',
       height:'calc(100% - 44px)',
       overflow:'auto',
+      overflowX:'hidden',
       overflowWrap:'anywhere',
-      padding:'10px 13px',
+      scrollbarGutter:'stable',
+      padding:'9px 10px 12px 13px',
       touchAction:'pan-y',
+      overscrollBehavior:'contain',
       userSelect:'text',
       color:'#392b19'
     });
@@ -1370,6 +1384,7 @@ function board(){
       display:'flex',
       alignItems:'center',
       minHeight:'44px',
+      width:'100%',
       boxSizing:'border-box',
       margin:'0',
       padding:'8px 12px 8px 42px',
@@ -1403,20 +1418,21 @@ function board(){
     handle.title='Изменить размер';
     Object.assign(handle.style,{
       position:'absolute',
-      right:'0',
-      bottom:'0',
-      width:'44px',
-      height:'44px',
-      borderRadius:'0 0 13px 0',
+      right:'4px',
+      bottom:'4px',
+      width:'28px',
+      height:'28px',
+      boxSizing:'border-box',
+      borderRadius:'8px',
       cursor:'nwse-resize',
       background:'#bda477',
       color:'#59432b',
       textAlign:'center',
-      lineHeight:'44px',
-      fontSize:'17px',
+      lineHeight:'28px',
+      fontSize:'15px',
       touchAction:'none',
       userSelect:'none',
-      zIndex:'5'
+      zIndex:'6'
     });
     el.appendChild(handle);
 

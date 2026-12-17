@@ -25,7 +25,10 @@ nav{display:flex;flex-wrap:wrap;gap:4px}
 .note{position:absolute;box-sizing:border-box;border-radius:14px;background:#dfcda4;color:#392b19;border:1px solid #b59a6b;box-shadow:3px 5px 12px #0008;overflow:hidden;overflow-wrap:anywhere}
 .note button{font-size:12px;padding:4px;min-height:30px}
 .drag-handle{border-radius:12px}
-.resize-handle{border-radius:0 0 13px 0}
+.resize-handle{border-radius:8px;right:4px!important;bottom:4px!important}
+.note{position:absolute}
+.note .resize-handle{z-index:6}
+.note b.drag-handle{position:relative;z-index:2}
 .zoom-tools{display:flex;align-items:center;gap:6px;position:sticky;left:0;z-index:20;margin:8px 0}
 .zoom-tools button{min-width:44px}
 .paper{background:#e2d2ae;color:#392b19}
