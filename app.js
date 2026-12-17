@@ -1269,35 +1269,46 @@ function board(){
     });
   }
 
-  // Навигация по доске: зажать ПКМ или среднюю кнопку
-  // и двигать мышь. Работает и поверх карточек.
+  // Надёжная навигация мышью: ПКМ (или средняя кнопка)
+  // начинает панорамирование, движение отслеживается на window,
+  // поэтому курсор может выходить за пределы области доски.
   viewport.addEventListener('contextmenu',e=>e.preventDefault());
 
-  viewport.addEventListener('pointerdown',e=>{
-    if(e.pointerType!=='mouse' || ![1,2].includes(e.button))return;
+  viewport.addEventListener('mousedown',e=>{
+    if(e.button!==2 && e.button!==1)return;
     if(e.target.closest('button,input,textarea,select,.resize-handle'))return;
     e.preventDefault();
-    pan={id:e.pointerId,button:e.button,x:e.clientX,y:e.clientY,
+    pan={button:e.button,x:e.clientX,y:e.clientY,
       left:viewport.scrollLeft,top:viewport.scrollTop};
-    viewport.setPointerCapture(e.pointerId);
     viewport.style.cursor='grabbing';
+    document.documentElement.style.userSelect='none';
   });
 
-  viewport.addEventListener('pointermove',e=>{
-    if(!pan || e.pointerId!==pan.id)return;
+  const movePan=e=>{
+    if(!pan)return;
+    // Если браузер потерял mouseup, не оставляем доску в режиме захвата.
+    const requiredButton=pan.button===2?2:4;
+    if(!(e.buttons & requiredButton)){
+      finishPan();
+      return;
+    }
     e.preventDefault();
     viewport.scrollLeft=pan.left-(e.clientX-pan.x);
     viewport.scrollTop=pan.top-(e.clientY-pan.y);
-  });
+  };
 
-  const finishPan=e=>{
-    if(!pan || (e.pointerId!==undefined && e.pointerId!==pan.id))return;
+  const finishPan=()=>{
+    if(!pan)return;
     pan=null;
     viewport.style.cursor='grab';
+    document.documentElement.style.userSelect='';
   };
-  viewport.addEventListener('pointerup',finishPan);
-  viewport.addEventListener('pointercancel',finishPan);
-  viewport.addEventListener('lostpointercapture',finishPan);
+
+  window.addEventListener('mousemove',movePan,{passive:false});
+  window.addEventListener('mouseup',e=>{
+    if(pan && e.button===pan.button)finishPan();
+  });
+  window.addEventListener('blur',finishPan);
   viewport.addEventListener('auxclick',e=>{
     if(e.button===1)e.preventDefault();
   });
