@@ -1164,51 +1164,63 @@ function board(){
   }
 
   // ======================================
+  
+  // ======================================
   // НАВИГАЦИЯ ПКМ И СРЕДНЕЙ КНОПКОЙ
   // ======================================
 
   if(boardPanCleanup)boardPanCleanup();
 
   const panController=new AbortController();
+  const panSignal=panController.signal;
 
-  let activePanPointer=null;
+  let panActive=false;
+  let panButton=null;
+  let panStartX=0;
+  let panStartY=0;
+  let panScrollX=0;
+  let panScrollY=0;
 
-  const finishPan=()=>{
+  function stopPan(){
 
-    if(!pan)return;
+    if(!panActive)return;
+
+    panActive=false;
+    panButton=null;
 
     pan=null;
-    activePanPointer=null;
 
     viewport.style.cursor='grab';
 
     document.documentElement.style.userSelect='';
-  };
+
+  }
 
   boardPanCleanup=()=>{
 
-    finishPan();
+    stopPan();
 
     panController.abort();
 
     boardPanCleanup=null;
+
   };
 
-  document.addEventListener('contextmenu',e=>{
+  // Запрещаем стандартное контекстное меню.
 
-    if(viewport.contains(e.target)){
-      e.preventDefault();
-    }
+  viewport.addEventListener('contextmenu',e=>{
 
-  },{capture:true,signal:panController.signal});
+    e.preventDefault();
 
-  document.addEventListener('pointerdown',e=>{
+  },{signal:panSignal});
 
-    if(!viewport.contains(e.target))return;
+  // Начало навигации.
 
-    if(e.pointerType!=='mouse')return;
+  viewport.addEventListener('mousedown',e=>{
 
-    if(e.button!==2&&e.button!==1)return;
+    // ПКМ = 2, средняя кнопка = 1.
+
+    if(e.button!==2 && e.button!==1)return;
 
     if(e.target.closest(
       'button,input,textarea,select,.resize-handle'
@@ -1217,48 +1229,80 @@ function board(){
     e.preventDefault();
     e.stopPropagation();
 
-    activePanPointer=e.pointerId;
+    panActive=true;
+
+    panButton=e.button;
+
+    panStartX=e.clientX;
+    panStartY=e.clientY;
+
+    panScrollX=viewport.scrollLeft;
+    panScrollY=viewport.scrollTop;
 
     pan={
-      button:e.button,
-      x:e.clientX,
-      y:e.clientY,
-      left:viewport.scrollLeft,
-      top:viewport.scrollTop
+      button:e.button
     };
 
     viewport.style.cursor='grabbing';
 
     document.documentElement.style.userSelect='none';
 
-  },{capture:true,signal:panController.signal});
+  },{capture:true,signal:panSignal});
 
-  window.addEventListener('pointermove',e=>{
+  // Движение мыши при удержании кнопки.
 
-    if(!pan||e.pointerId!==activePanPointer)return;
+  window.addEventListener('mousemove',e=>{
+
+    if(!panActive)return;
 
     e.preventDefault();
 
-    viewport.scrollLeft=pan.left-(e.clientX-pan.x);
-    viewport.scrollTop=pan.top-(e.clientY-pan.y);
+    // Проверяем, что нужная кнопка всё ещё удерживается.
+    const held=panButton===2?2:4;
 
-  },{capture:true,passive:false,signal:panController.signal});
+    if(!(e.buttons&held)){
 
-  window.addEventListener('pointerup',e=>{
+      stopPan();
 
-    if(pan&&e.pointerId===activePanPointer)finishPan();
+      return;
+    }
 
-  },{capture:true,signal:panController.signal});
+    viewport.scrollLeft=
+      panScrollX-(e.clientX-panStartX);
 
-  window.addEventListener('pointercancel',e=>{
+    viewport.scrollTop=
+      panScrollY-(e.clientY-panStartY);
 
-    if(pan&&e.pointerId===activePanPointer)finishPan();
+  },{capture:true,passive:false,signal:panSignal});
 
-  },{capture:true,signal:panController.signal});
+  // Отпускание кнопки мыши.
 
-  window.addEventListener('blur',finishPan,{
-    signal:panController.signal
+  window.addEventListener('mouseup',e=>{
+
+    if(!panActive)return;
+
+    if(e.button===panButton){
+
+      e.preventDefault();
+
+      stopPan();
+
+    }
+
+  },{capture:true,signal:panSignal});
+
+  // Если окно потеряло фокус.
+
+  window.addEventListener('blur',stopPan,{
+    signal:panSignal
   });
+
+  document.addEventListener('mouseleave',e=>{
+
+    if(!e.relatedTarget)stopPan();
+
+  },{signal:panSignal});
+
 
   const clamp=(v,min,max)=>
     Math.max(min,Math.min(v,Math.max(min,max)));
