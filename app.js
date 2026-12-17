@@ -64,7 +64,16 @@ async function lobby(){
   let cs=check(await db.from('campaigns').select('*'));
 
   app.innerHTML=`
+   
     ${button('Выйти','logout')}
+    
+    <button
+        type="button"
+        data-a="delete-account"
+        style="color:#ffaaa0;border-color:#98584c">
+        Удалить аккаунт
+    </button>
+
     <h2>Мои кампании</h2>
 
     ${cs.map(c=>`
@@ -388,9 +397,54 @@ app.addEventListener('click',e=>{
 
     let x=[...rows,...secrets].find(r=>r.id===id);
 
+    
     if(a==='logout'){
-      check(await db.auth.signOut());
-      location.reload()
+        check(await db.auth.signOut());
+        location.reload();
+    }
+    
+    if(a==='delete-account'){
+    
+        const confirmation=prompt(
+            'ВНИМАНИЕ!\n\n'+
+            'Учётная запись будет удалена навсегда.\n'+
+            'Ты потеряешь доступ ко всем кампаниям.\n\n'+
+            'Для подтверждения введи УДАЛИТЬ'
+        );
+    
+        if(confirmation!=='УДАЛИТЬ')return;
+    
+        b.disabled=true;
+    
+        try{
+    
+            check(await db.rpc('delete_my_account'));
+    
+            if(channel){
+                await db.removeChannel(channel);
+                channel=null;
+            }
+    
+            await db.auth.signOut({
+                scope:'local'
+            });
+    
+            user=null;
+            campaign=null;
+            rows=[];
+            secrets=[];
+    
+            alert('Учётная запись успешно удалена.');
+    
+            location.reload();
+    
+        }finally{
+    
+            b.disabled=false;
+    
+        }
+    
+        return;
     }
 
     if(a==='lobby')await lobby();
