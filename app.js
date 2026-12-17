@@ -1165,6 +1165,7 @@ function board(){
 
   // ======================================
   
+
   // ======================================
   // НАВИГАЦИЯ ПКМ И СРЕДНЕЙ КНОПКОЙ
   // ======================================
@@ -1176,18 +1177,15 @@ function board(){
 
   let panActive=false;
   let panButton=null;
-  let panStartX=0;
-  let panStartY=0;
-  let panScrollX=0;
-  let panScrollY=0;
+  let startX=0;
+  let startY=0;
+  let startScrollX=0;
+  let startScrollY=0;
 
   function stopPan(){
 
-    if(!panActive)return;
-
     panActive=false;
     panButton=null;
-
     pan=null;
 
     viewport.style.cursor='grab';
@@ -1199,26 +1197,26 @@ function board(){
   boardPanCleanup=()=>{
 
     stopPan();
-
     panController.abort();
-
     boardPanCleanup=null;
 
   };
 
-  // Запрещаем стандартное контекстное меню.
+  // Отключаем контекстное меню.
 
-  viewport.addEventListener('contextmenu',e=>{
+  document.addEventListener('contextmenu',e=>{
 
-    e.preventDefault();
+    if(viewport.contains(e.target)){
+      e.preventDefault();
+    }
 
-  },{signal:panSignal});
+  },{capture:true,signal:panSignal});
 
-  // Начало навигации.
+  // Начало перемещения.
 
-  viewport.addEventListener('mousedown',e=>{
+  document.addEventListener('mousedown',e=>{
 
-    // ПКМ = 2, средняя кнопка = 1.
+    if(!viewport.contains(e.target))return;
 
     if(e.button!==2 && e.button!==1)return;
 
@@ -1230,18 +1228,15 @@ function board(){
     e.stopPropagation();
 
     panActive=true;
-
     panButton=e.button;
 
-    panStartX=e.clientX;
-    panStartY=e.clientY;
+    startX=e.clientX;
+    startY=e.clientY;
 
-    panScrollX=viewport.scrollLeft;
-    panScrollY=viewport.scrollTop;
+    startScrollX=viewport.scrollLeft;
+    startScrollY=viewport.scrollTop;
 
-    pan={
-      button:e.button
-    };
+    pan={button:e.button};
 
     viewport.style.cursor='grabbing';
 
@@ -1249,59 +1244,38 @@ function board(){
 
   },{capture:true,signal:panSignal});
 
-  // Движение мыши при удержании кнопки.
+  // Перемещение доски.
 
-  window.addEventListener('mousemove',e=>{
+  document.addEventListener('mousemove',e=>{
 
     if(!panActive)return;
 
     e.preventDefault();
 
-    // Проверяем, что нужная кнопка всё ещё удерживается.
-    const held=panButton===2?2:4;
-
-    if(!(e.buttons&held)){
-
-      stopPan();
-
-      return;
-    }
-
     viewport.scrollLeft=
-      panScrollX-(e.clientX-panStartX);
+      startScrollX-(e.clientX-startX);
 
     viewport.scrollTop=
-      panScrollY-(e.clientY-panStartY);
+      startScrollY-(e.clientY-startY);
 
   },{capture:true,passive:false,signal:panSignal});
 
-  // Отпускание кнопки мыши.
+  // Остановка при отпускании нужной кнопки.
 
-  window.addEventListener('mouseup',e=>{
+  document.addEventListener('mouseup',e=>{
 
     if(!panActive)return;
 
     if(e.button===panButton){
-
-      e.preventDefault();
-
       stopPan();
-
     }
 
   },{capture:true,signal:panSignal});
-
-  // Если окно потеряло фокус.
 
   window.addEventListener('blur',stopPan,{
     signal:panSignal
   });
 
-  document.addEventListener('mouseleave',e=>{
-
-    if(!e.relatedTarget)stopPan();
-
-  },{signal:panSignal});
 
 
   const clamp=(v,min,max)=>
