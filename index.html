@@ -19,10 +19,12 @@ textarea{min-height:100px}
 article,form{padding:18px;border:1px solid #5b4931;border-radius:12px;margin:12px 0;background:#252119}
 small{color:#b9a17c}
 nav{display:flex;flex-wrap:wrap;gap:4px}
-#board-scroll{width:100%;height:min(72vh,760px);min-height:320px;overflow:auto;position:relative;border:1px solid #756044;border-radius:12px;background:#29221b;overscroll-behavior:contain}
-#board-stage{position:relative;flex:none}
-#board{position:relative;transform-origin:0 0;overflow:visible}
-.note{position:absolute;box-sizing:border-box;border-radius:14px;background:#dfcda4;color:#392b19;border:1px solid #b59a6b;box-shadow:3px 5px 12px #0008;overflow:hidden;overflow-wrap:anywhere}
+#board-scroll{width:100%;height:min(72vh,760px);min-height:320px;overflow:auto;position:relative;border:1px solid #756044;border-radius:12px;background:#29221b;overscroll-behavior:contain;touch-action:pan-x pan-y;cursor:grab;isolation:isolate}
+#board-stage{position:relative;flex:none;min-width:100%;min-height:100%}
+#board{position:relative;transform-origin:0 0;overflow:visible;will-change:transform;background:radial-gradient(#65503a 1px,transparent 1px) 0 0/22px 22px,#29221b}
+.note{position:absolute;box-sizing:border-box;border-radius:16px;background:#dfcda4;color:#392b19;border:1px solid #b59a6b;box-shadow:3px 5px 12px #0008;overflow:hidden;overflow-wrap:anywhere}
+.note .drag-handle{cursor:grab;touch-action:none}
+.note-content{scrollbar-width:thin;scrollbar-color:#9c845b #dfcda4}
 .note button{font-size:12px;padding:4px;min-height:30px}
 .drag-handle{border-radius:12px}
 .resize-handle{border-radius:8px;right:4px!important;bottom:4px!important}
@@ -31,6 +33,7 @@ nav{display:flex;flex-wrap:wrap;gap:4px}
 .note b.drag-handle{position:relative;z-index:2}
 .zoom-tools{display:flex;align-items:center;gap:6px;position:sticky;left:0;z-index:20;margin:8px 0}
 .zoom-tools button{min-width:44px}
+.zoom-tools span{font-size:14px;color:#b9a17c;min-width:48px;text-align:center}
 .paper{background:#e2d2ae;color:#392b19}
 #error{color:#ffb6a4;white-space:pre-wrap}
 .selected{outline:3px solid orange}
@@ -39,7 +42,8 @@ nav{display:flex;flex-wrap:wrap;gap:4px}
  h1{font-size:1.75rem}
  nav{display:grid;grid-template-columns:1fr}
  nav button{width:100%;margin:2px 0}
- #board-scroll{height:68vh;min-height:300px}
+ #board-scroll{height:68vh;min-height:300px;max-width:100%;}
+ .zoom-tools{position:relative;flex-wrap:wrap}
  article,form{padding:13px}
 }
 </style>
