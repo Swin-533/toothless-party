@@ -16,6 +16,20 @@ let refreshTimer=null;
 let refreshFlight=null;
 let refreshAgain=false;
 let generation=0;
+let syncBoard=null;
+
+function paint(){
+  if(editing || boardInteracting)return;
+  if(tab==='note' && syncBoard && document.querySelector('#board'))syncBoard();
+  else render();
+}
+
+function mergeRecord(table,record){
+  const cache=table==='secrets'?secrets:rows;
+  const i=cache.findIndex(r=>r.id===record.id);
+  if(i<0)cache.push(record);else cache[i]=record;
+  cache.sort((a,b)=>String(a.created_at).localeCompare(String(b.created_at)));
+}
 
 // ========================================
 // УПРАВЛЕНИЕ ПОДПИСКАМИ И ЗАПРОСАМИ
@@ -23,6 +37,7 @@ let generation=0;
 
 async function closeChannel(){
   generation++;
+  syncBoard=null;
 
   clearTimeout(refreshTimer);
 
@@ -111,7 +126,6 @@ async function start(){
 
     app.innerHTML=`
       <form id="auth">
-
         <h2>Вход в кампанию</h2>
 
         <input
@@ -134,7 +148,6 @@ async function start(){
         <button name="mode" value="signup">
           Регистрация
         </button>
-
       </form>`;
 
     return;
@@ -219,84 +232,81 @@ async function lobby(){
 }
 
 // ========================================
-// ОТКРЫТИЕ КАМПАНИИ
+// ЧАСТИЧНАЯ REALTIME-СИНХРОНИЗАЦИЯ
 // ========================================
 
+function applyRealtime(table,payload){
 
-function applyRealtime(table, payload) {
+  if(!campaign)return;
 
-  if (!campaign) return;
-
-  // При полной загрузке выполняем контрольную
-  // синхронизацию, чтобы не потерять изменения.
-  if (refreshFlight) {
-    refreshAgain = true;
+  if(refreshFlight){
+    refreshAgain=true;
     return;
   }
 
-  const cache = table === 'secrets'
-    ? secrets
-    : rows;
+  const cache=table==='secrets'
+    ?secrets
+    :rows;
 
-  const type = payload.eventType;
+  const type=payload.eventType;
 
-  if (type === 'DELETE') {
+  if(type==='DELETE'){
 
-    const id = payload.old?.id;
+    const id=payload.old?.id;
 
-    if (!id) {
+    if(!id){
       scheduleRefresh();
       return;
     }
 
-    const index = cache.findIndex(
-      item => item.id === id
+    const index=cache.findIndex(
+      item=>item.id===id
     );
 
-    if (index === -1) return;
+    if(index===-1)return;
 
-    cache.splice(index, 1);
+    cache.splice(index,1);
 
-  } else {
+  }else{
 
-    const record = payload.new;
+    const record=payload.new;
 
-    if (!record?.id) {
+    if(!record?.id){
       scheduleRefresh();
       return;
     }
 
-    if (record.campaign !== campaign.id) {
+    if(record.campaign!==campaign.id){
       return;
     }
 
-    if (table === 'secrets' && !master()) {
+    if(table==='entries' && record.hidden && !master()){
+
+      const i=cache.findIndex(
+        r=>r.id===record.id
+      );
+
+      if(i>=0)cache.splice(i,1);
+
+      paint();
       return;
     }
 
-    const index = cache.findIndex(
-      item => item.id === record.id
-    );
-
-    if (index === -1) {
-      cache.push(record);
-    } else {
-      cache[index] = record;
+    if(table==='secrets' && !master()){
+      return;
     }
 
-    cache.sort((a, b) =>
-      String(a.created_at).localeCompare(
-        String(b.created_at)
-      )
-    );
+    mergeRecord(table,record);
   }
 
-  // Не прерываем редактирование и перетаскивание.
-  if (editing || boardInteracting) return;
+  if(editing || boardInteracting)return;
 
-  render();
+  paint();
 }
 
+// ========================================
+// ОТКРЫТИЕ КАМПАНИИ
+// ========================================
 
 async function open(id){
 
@@ -320,40 +330,38 @@ async function open(id){
   const current=()=>
     generation===g && channel===ch;
 
-  
-  function subscribeTable(table) {
-  
-    for (const event of ['INSERT', 'UPDATE']) {
-  
-      ch.on('postgres_changes', {
+  function subscribeTable(table){
+
+    for(const event of ['INSERT','UPDATE']){
+
+      ch.on('postgres_changes',{
         event,
-        schema: 'public',
+        schema:'public',
         table,
-        filter: 'campaign=eq.' + id
-  
-      }, payload => {
-  
-        if (!current()) return;
-  
-        applyRealtime(table, payload);
-  
+        filter:'campaign=eq.'+id
+
+      },payload=>{
+
+        if(!current())return;
+
+        applyRealtime(table,payload);
+
       });
     }
-  
-    ch.on('postgres_changes', {
-      event: 'DELETE',
-      schema: 'public',
+
+    ch.on('postgres_changes',{
+      event:'DELETE',
+      schema:'public',
       table
-  
-    }, payload => {
-  
-      if (!current()) return;
-  
-      applyRealtime(table, payload);
-  
+
+    },payload=>{
+
+      if(!current())return;
+
+      applyRealtime(table,payload);
+
     });
   }
-
 
   subscribeTable('entries');
 
@@ -411,10 +419,10 @@ async function refresh(){
           .order('created_at'),
 
         master()
-          ? db.from('secrets')
+          ?db.from('secrets')
               .select('*')
               .eq('campaign',c)
-          : Promise.resolve({data:[]})
+          :Promise.resolve({data:[]})
 
       ]);
 
@@ -424,7 +432,7 @@ async function refresh(){
       secrets=check(b);
 
       if(!editing && !boardInteracting){
-        render();
+        paint();
       }
 
     }while(refreshAgain && g===generation);
@@ -446,7 +454,9 @@ async function refresh(){
   }
 }
 
-// Обновление после восстановления сети.
+// ========================================
+// ВОССТАНОВЛЕНИЕ СОЕДИНЕНИЯ
+// ========================================
 
 window.addEventListener(
   'online',
@@ -471,6 +481,8 @@ document.addEventListener(
 function render(){
 
   if(!campaign)return;
+
+  syncBoard=null;
 
   const all=[...rows,...secrets];
 
@@ -534,35 +546,8 @@ function render(){
             pointer-events:none">
         </svg>
 
-        ${rows.filter(x=>x.kind==='note').map(x=>`
-
-          <div
-
-            class="note ${selected===x.id?'selected':''}"
-
-            data-id="${x.id}"
-
-            style="
-              left:${Number(x.meta.x)||0}px;
-              top:${Number(x.meta.y)||0}px;
-              width:${Number(x.meta.w)||180}px;
-              height:${Number(x.meta.h)||140}px;
-              box-sizing:border-box;
-              overflow:auto;
-              touch-action:none;
-            ">
-
-            <b>${esc(x.title)}</b>
-
-            <p>${esc(x.body)}</p>
-
-            ${button('✎','edit:'+x.id)}
-
-            ${button('×','delete:'+x.id)}
-
-          </div>
-
-        `).join('')}
+        ${rows.filter(x=>x.kind==='note')
+          .map(cardMarkup).join('')}
 
       </div>
 
@@ -773,7 +758,10 @@ app.addEventListener('submit',e=>{
           ?'secrets'
           :'entries';
 
-      const meta={...x.meta};
+      const latest=[...rows,...secrets]
+        .find(r=>r.id===x.id);
+
+      const meta={...(latest?.meta||x.meta)};
 
       for(const k of [
         'status',
@@ -822,6 +810,8 @@ app.addEventListener('submit',e=>{
       ));
 
       editing=null;
+
+      document.querySelector('#editor').innerHTML='';
 
       await refresh();
     }
@@ -997,6 +987,7 @@ app.addEventListener('click',e=>{
 
       link=!link;
       selected=null;
+      editing=null;
 
       render();
 
@@ -1017,6 +1008,14 @@ app.addEventListener('click',e=>{
           :'entries'
 
       ).delete().eq('id',id));
+
+      editing=null;
+
+      const editorElement=document.querySelector('#editor');
+
+      if(editorElement){
+        editorElement.innerHTML='';
+      }
 
       await refresh();
 
@@ -1059,6 +1058,7 @@ app.addEventListener('click',e=>{
       }));
 
       tab='note';
+      editing=null;
 
       await refresh();
 
@@ -1067,6 +1067,43 @@ app.addEventListener('click',e=>{
   });
 
 });
+
+// ========================================
+// ШАБЛОН КАРТОЧКИ
+// ========================================
+
+function cardMarkup(x){
+
+  return `
+
+    <div
+
+      class="note ${selected===x.id?'selected':''}"
+
+      data-id="${x.id}"
+
+      style="
+        left:${Number(x.meta.x)||0}px;
+        top:${Number(x.meta.y)||0}px;
+        width:${Number(x.meta.w)||180}px;
+        height:${Number(x.meta.h)||140}px;
+        box-sizing:border-box;
+        overflow:auto;
+        touch-action:none;
+      ">
+
+      <b>${esc(x.title)}</b>
+
+      <p>${esc(x.body)}</p>
+
+      ${button('✎','edit:'+x.id)}
+
+      ${button('×','delete:'+x.id)}
+
+    </div>
+
+  `;
+}
 
 // ========================================
 // ДЕТЕКТИВНАЯ ДОСКА
@@ -1093,7 +1130,9 @@ function board(){
       Math.min(v,Math.max(min,max))
     );
 
-  // Отрисовка связей.
+  // ======================================
+  // ОТРИСОВКА СВЯЗЕЙ
+  // ======================================
 
   function draw(){
 
@@ -1138,7 +1177,59 @@ function board(){
       }).join('');
   }
 
-  b.querySelectorAll('.note').forEach(el=>{
+  // ======================================
+  // КООРДИНАТЫ И РАЗМЕРЫ КАРТОЧКИ
+  // ======================================
+
+  function position(el,x){
+
+    el.style.width=clamp(
+
+      Number(x.meta.w)||180,
+
+      Math.min(120,b.clientWidth),
+
+      b.clientWidth
+
+    )+'px';
+
+    el.style.height=clamp(
+
+      Number(x.meta.h)||140,
+
+      Math.min(90,b.clientHeight),
+
+      b.clientHeight
+
+    )+'px';
+
+    el.style.left=clamp(
+
+      Number(x.meta.x)||0,
+
+      0,
+
+      b.clientWidth-el.offsetWidth
+
+    )+'px';
+
+    el.style.top=clamp(
+
+      Number(x.meta.y)||0,
+
+      0,
+
+      b.clientHeight-el.offsetHeight
+
+    )+'px';
+
+  }
+
+  // ======================================
+  // НАСТРОЙКА КАРТОЧКИ
+  // ======================================
+
+  function setup(el){
 
     const x=rows.find(
       r=>r.id===el.dataset.id
@@ -1162,49 +1253,7 @@ function board(){
 
     });
 
-    // Восстановление размеров.
-
-    el.style.width=clamp(
-
-      Number(x.meta.w)||180,
-
-      Math.min(120,b.clientWidth),
-
-      b.clientWidth
-
-    )+'px';
-
-    el.style.height=clamp(
-
-      Number(x.meta.h)||140,
-
-      Math.min(90,b.clientHeight),
-
-      b.clientHeight
-
-    )+'px';
-
-    // Восстановление координат.
-
-    el.style.left=clamp(
-
-      Number(x.meta.x)||0,
-
-      0,
-
-      b.clientWidth-el.offsetWidth
-
-    )+'px';
-
-    el.style.top=clamp(
-
-      Number(x.meta.y)||0,
-
-      0,
-
-      b.clientHeight-el.offsetHeight
-
-    )+'px';
+    position(el,x);
 
     // Прокручиваемое содержимое.
 
@@ -1253,7 +1302,9 @@ function board(){
 
     el.appendChild(handle);
 
-    // Начало взаимодействия.
+    // ====================================
+    // НАЧАЛО ВЗАИМОДЕЙСТВИЯ
+    // ====================================
 
     el.onpointerdown=e=>{
 
@@ -1261,7 +1312,7 @@ function board(){
 
       if(e.button!==0)return;
 
-      if(boardInteracting || busy)return;
+      if(boardInteracting || busy || editing)return;
 
       const resizing=
 
@@ -1352,7 +1403,9 @@ function board(){
       let frame=null;
       let finished=false;
 
-      // Изменение координат или размеров.
+      // ==================================
+      // ИЗМЕНЕНИЕ КООРДИНАТ И РАЗМЕРОВ
+      // ==================================
 
       function applyPosition(dx,dy){
 
@@ -1410,7 +1463,9 @@ function board(){
 
       }
 
-      // Плавное перемещение.
+      // ==================================
+      // ПЛАВНОЕ ПЕРЕМЕЩЕНИЕ
+      // ==================================
 
       function move(v){
 
@@ -1436,7 +1491,9 @@ function board(){
 
       }
 
-      // Завершение перемещения.
+      // ==================================
+      // ЗАВЕРШЕНИЕ ПЕРЕМЕЩЕНИЯ
+      // ==================================
 
       async function finish(v){
 
@@ -1498,44 +1555,89 @@ function board(){
 
           r=>r.id===x.id
 
-        )||x;
+        );
+
+        if(!latest){
+
+          boardInteracting=false;
+
+          paint();
+
+          return;
+        }
 
         const meta={
 
           ...latest.meta,
 
-          x:el.offsetLeft,
+          ...(resizing
 
-          y:el.offsetTop,
+            ?{
+              w:el.offsetWidth,
+              h:el.offsetHeight
+            }
 
-          w:el.offsetWidth,
-
-          h:el.offsetHeight
+            :{
+              x:el.offsetLeft,
+              y:el.offsetTop
+            })
 
         };
 
-        // Сохранение только после завершения
-        // перемещения или изменения размера.
+        // Сохраняем только изменённую карточку.
 
         try{
 
-          await run(async()=>{
+          if(
 
-            check(await db.from('entries')
+            v.type==='pointerup' &&
 
-              .update({meta})
+            (
+              oldX!==el.offsetLeft ||
+              oldY!==el.offsetTop ||
+              oldW!==el.offsetWidth ||
+              oldH!==el.offsetHeight
+            )
 
-              .eq('id',x.id)
+          ){
+
+            const saved=check(
+
+              await db.from('entries')
+
+                .update({meta})
+
+                .eq('id',x.id)
+
+                .eq('campaign',campaign.id)
+
+                .select()
+
+                .single()
 
             );
 
-          });
+            mergeRecord('entries',saved);
+
+            if(refreshFlight){
+
+              refreshAgain=true;
+
+            }
+
+          }
+
+        }catch(e){
+
+          err.textContent=e.message;
+
+          scheduleRefresh();
 
         }finally{
 
           boardInteracting=false;
 
-          await run(refresh);
+          paint();
 
         }
 
@@ -1559,7 +1661,102 @@ function board(){
 
     };
 
-  });
+  }
+
+  // ======================================
+  // ЧАСТИЧНОЕ ОБНОВЛЕНИЕ ДОСКИ
+  // ======================================
+
+  function reconcile(){
+
+    const notes=rows.filter(
+      r=>r.kind==='note'
+    );
+
+    const existing=new Map(
+
+      [...b.querySelectorAll('.note')]
+
+        .map(el=>[
+          el.dataset.id,
+          el
+        ])
+
+    );
+
+    const ids=new Set(
+      notes.map(r=>r.id)
+    );
+
+    // Удаляем отсутствующие карточки.
+
+    for(const [id,el] of existing){
+
+      if(!ids.has(id)){
+
+        el.remove();
+
+      }
+
+    }
+
+    if(selected && !ids.has(selected)){
+
+      selected=null;
+
+    }
+
+    // Добавляем новые и обновляем существующие.
+
+    for(const x of notes){
+
+      let el=existing.get(x.id);
+
+      if(!el){
+
+        b.insertAdjacentHTML(
+          'beforeend',
+          cardMarkup(x)
+        );
+
+        el=b.lastElementChild;
+
+        setup(el);
+
+      }
+
+      el.classList.toggle(
+        'selected',
+        selected===x.id
+      );
+
+      const title=el.querySelector('b');
+
+      const body=el.querySelector('p');
+
+      if(title.textContent!==String(x.title??'')){
+
+        title.textContent=x.title??'';
+
+      }
+
+      if(body.textContent!==String(x.body??'')){
+
+        body.textContent=x.body??'';
+
+      }
+
+      position(el,x);
+
+    }
+
+    draw();
+
+  }
+
+  b.querySelectorAll('.note').forEach(setup);
+
+  syncBoard=reconcile;
 
   draw();
 
