@@ -18,6 +18,7 @@ let refreshAgain=false;
 let generation=0;
 let syncBoard=null;
 let boardZoom=1;
+let boardPanCleanup=null;
 
 function paint(){
   if(editing || boardInteracting)return;
@@ -1269,49 +1270,119 @@ function board(){
     });
   }
 
-  // Надёжная навигация мышью: ПКМ (или средняя кнопка)
-  // начинает панорамирование, движение отслеживается на window,
-  // поэтому курсор может выходить за пределы области доски.
-  viewport.addEventListener('contextmenu',e=>e.preventDefault());
+  // ==========================================
+  // НАВИГАЦИЯ ДОСКИ ПКМ И СРЕДНЕЙ КНОПКОЙ
+  // ==========================================
 
-  viewport.addEventListener('mousedown',e=>{
-    if(e.button!==2 && e.button!==1)return;
-    if(e.target.closest('button,input,textarea,select,.resize-handle'))return;
-    e.preventDefault();
-    pan={button:e.button,x:e.clientX,y:e.clientY,
-      left:viewport.scrollLeft,top:viewport.scrollTop};
-    viewport.style.cursor='grabbing';
-    document.documentElement.style.userSelect='none';
-  });
+  // Удаляем обработчики предыдущего экземпляра доски.
+  if(boardPanCleanup) boardPanCleanup();
 
-  const movePan=e=>{
-    if(!pan)return;
-    // Если браузер потерял mouseup, не оставляем доску в режиме захвата.
-    const requiredButton=pan.button===2?2:4;
-    if(!(e.buttons & requiredButton)){
-      finishPan();
-      return;
+  const panController = new AbortController();
+
+  boardPanCleanup = () => {
+    pan = null;
+    document.documentElement.style.userSelect = '';
+    viewport.style.cursor = 'grab';
+    panController.abort();
+    boardPanCleanup = null;
+  };
+
+  function finishPan() {
+    if(!pan) return;
+
+    pan = null;
+
+    viewport.style.cursor = 'grab';
+    document.documentElement.style.userSelect = '';
+  }
+
+  // Отключаем контекстное меню над доской.
+  document.addEventListener('contextmenu', e => {
+    if(viewport.contains(e.target)) {
+      e.preventDefault();
     }
+  }, {
+    capture: true,
+    signal: panController.signal
+  });
+
+  // Начало перемещения ПКМ или средней кнопкой.
+  document.addEventListener('mousedown', e => {
+
+    if(!viewport.contains(e.target)) return;
+
+    if(e.button !== 2 && e.button !== 1) return;
+
+    if(e.target.closest(
+      'button,input,textarea,select,.resize-handle'
+    )) return;
+
     e.preventDefault();
-    viewport.scrollLeft=pan.left-(e.clientX-pan.x);
-    viewport.scrollTop=pan.top-(e.clientY-pan.y);
-  };
+    e.stopPropagation();
 
-  const finishPan=()=>{
-    if(!pan)return;
-    pan=null;
-    viewport.style.cursor='grab';
-    document.documentElement.style.userSelect='';
-  };
+    pan = {
+      button: e.button,
+      x: e.clientX,
+      y: e.clientY,
+      left: viewport.scrollLeft,
+      top: viewport.scrollTop
+    };
 
-  window.addEventListener('mousemove',movePan,{passive:false});
-  window.addEventListener('mouseup',e=>{
-    if(pan && e.button===pan.button)finishPan();
+    viewport.style.cursor = 'grabbing';
+
+    document.documentElement.style.userSelect = 'none';
+
+  }, {
+    capture: true,
+    signal: panController.signal
   });
-  window.addEventListener('blur',finishPan);
-  viewport.addEventListener('auxclick',e=>{
-    if(e.button===1)e.preventDefault();
+
+  // Перемещение камеры.
+  window.addEventListener('mousemove', e => {
+
+    if(!pan) return;
+
+    e.preventDefault();
+
+    viewport.scrollLeft =
+      pan.left - (e.clientX - pan.x);
+
+    viewport.scrollTop =
+      pan.top - (e.clientY - pan.y);
+
+  }, {
+    passive: false,
+    signal: panController.signal
   });
+
+  // Завершение перемещения.
+  window.addEventListener('mouseup', e => {
+
+    if(pan && e.button === pan.button) {
+      finishPan();
+    }
+
+  }, {
+    capture: true,
+    signal: panController.signal
+  });
+
+  // Защита от потери фокуса.
+  window.addEventListener('blur', finishPan, {
+    signal: panController.signal
+  });
+
+  // Отключаем стандартное действие средней кнопки.
+  viewport.addEventListener('auxclick', e => {
+
+    if(e.button === 1) {
+      e.preventDefault();
+    }
+
+  }, {
+    signal: panController.signal
+  });
+
 
   const clamp=(v,min,max)=>Math.max(min,Math.min(v,Math.max(min,max)));
 
