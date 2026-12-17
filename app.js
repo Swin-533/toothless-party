@@ -17,6 +17,7 @@ let refreshFlight=null;
 let refreshAgain=false;
 let generation=0;
 let syncBoard=null;
+let boardZoom=1;
 
 function paint(){
   if(editing || boardInteracting)return;
@@ -548,7 +549,8 @@ function render(){
         или соединяйте попарно.
       </p>
 
-      <div id="board-scroll"><div id="board">
+      <div class="zoom-tools"><button type="button" data-zoom="out">−</button><button type="button" data-zoom="reset">100%</button><button type="button" data-zoom="in">+</button></div>
+      <div id="board-scroll"><div id="board-stage"><div id="board">
 
         <svg
           id="lines"
@@ -561,7 +563,7 @@ function render(){
 
         ${rows.filter(x=>x.kind==='note').map(cardMarkup).join('')}
 
-      </div></div>
+      </div></div></div>
 
     `:all.filter(x=>x.kind===tab).map(x=>`
 
@@ -1119,6 +1121,46 @@ function board(){
 
   svg.style.inset='0';
   svg.style.pointerEvents='none';
+  const viewport=document.querySelector('#board-scroll');
+  const stage=document.querySelector('#board-stage');
+  const reset=document.querySelector('[data-zoom="reset"]');
+  let pinch=null, cancelDrag=null;
+  function zoomTo(value,cx,cy,anchor){
+    const rect=viewport.getBoundingClientRect();
+    const px=cx-rect.left-viewport.clientLeft, py=cy-rect.top-viewport.clientTop;
+    const ax=anchor?.x ?? (viewport.scrollLeft+px)/boardZoom;
+    const ay=anchor?.y ?? (viewport.scrollTop+py)/boardZoom;
+    boardZoom=Math.max(.35,Math.min(2.5,value));
+    stage.style.width=(1000*boardZoom)+'px';
+    stage.style.height=(800*boardZoom)+'px';
+    b.style.transform=`scale(${boardZoom})`;
+    reset.textContent=Math.round(boardZoom*100)+'%';
+    viewport.scrollLeft=ax*boardZoom-px;
+    viewport.scrollTop=ay*boardZoom-py;
+  }
+  const center=()=>{const r=viewport.getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2];};
+  zoomTo(boardZoom,...center());
+  document.querySelectorAll('[data-zoom]').forEach(btn=>btn.onclick=()=>{
+    if(boardInteracting)return;
+    zoomTo(btn.dataset.zoom==='reset'?1:boardZoom*(btn.dataset.zoom==='in'?1.2:1/1.2),...center());
+  });
+  function geometry(t){const a=t[0],c=t[1];return {x:(a.clientX+c.clientX)/2,y:(a.clientY+c.clientY)/2,d:Math.max(1,Math.hypot(a.clientX-c.clientX,a.clientY-c.clientY))};}
+  viewport.addEventListener('touchstart',e=>{
+    if(e.touches.length<2)return;
+    e.preventDefault();
+    if(cancelDrag)cancelDrag();
+    const g=geometry(e.touches),r=viewport.getBoundingClientRect();
+    pinch={d:g.d,z:boardZoom,x:(viewport.scrollLeft+g.x-r.left-viewport.clientLeft)/boardZoom,y:(viewport.scrollTop+g.y-r.top-viewport.clientTop)/boardZoom};
+  },{passive:false});
+  viewport.addEventListener('touchmove',e=>{
+    if(!pinch)return;
+    e.preventDefault();
+    if(e.touches.length<2)return;
+    const g=geometry(e.touches);
+    zoomTo(pinch.z*g.d/pinch.d,g.x,g.y,pinch);
+  },{passive:false});
+  for(const type of ['touchend','touchcancel'])viewport.addEventListener(type,e=>{if(e.touches.length===0)pinch=null;});
+
 
   const clamp=(v,min,max)=>
 
@@ -1305,7 +1347,7 @@ function board(){
 
       if(!e.isPrimary || (e.pointerType==='mouse' && e.button!==0))return;
 
-      if(boardInteracting || busy || editing)return;
+      if(boardInteracting || busy || editing || pinch)return;
 
       const resizing=
 
@@ -1462,9 +1504,9 @@ function board(){
 
         if(v.pointerId!==pointer)return;
 
-        const dx=v.clientX-startX;
+        const dx=(v.clientX-startX)/boardZoom;
 
-        const dy=v.clientY-startY;
+        const dy=(v.clientY-startY)/boardZoom;
 
         if(frame!==null){
 
@@ -1491,6 +1533,7 @@ function board(){
         if(finished)return;
 
         finished=true;
+        cancelDrag=null;
 
         if(frame!==null){
 
@@ -1504,9 +1547,9 @@ function board(){
 
           applyPosition(
 
-            v.clientX-startX,
+            (v.clientX-startX)/boardZoom,
 
-            v.clientY-startY
+            (v.clientY-startY)/boardZoom
 
           );
 
@@ -1573,6 +1616,7 @@ function board(){
 
       }
 
+      cancelDrag=()=>finish({pointerId:pointer,type:'pointercancel'});
       el.addEventListener(
         'pointermove',move
       );
