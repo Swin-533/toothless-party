@@ -31,6 +31,7 @@ function mergeRecord(table,record){
   cache.sort((a,b)=>String(a.created_at).localeCompare(String(b.created_at)));
 }
 
+
 // ========================================
 // УПРАВЛЕНИЕ ПОДПИСКАМИ И ЗАПРОСАМИ
 // ========================================
@@ -126,6 +127,7 @@ async function start(){
 
     app.innerHTML=`
       <form id="auth">
+
         <h2>Вход в кампанию</h2>
 
         <input
@@ -148,6 +150,7 @@ async function start(){
         <button name="mode" value="signup">
           Регистрация
         </button>
+
       </form>`;
 
     return;
@@ -232,81 +235,90 @@ async function lobby(){
 }
 
 // ========================================
-// ЧАСТИЧНАЯ REALTIME-СИНХРОНИЗАЦИЯ
+// ОТКРЫТИЕ КАМПАНИИ
 // ========================================
 
-function applyRealtime(table,payload){
 
-  if(!campaign)return;
+function applyRealtime(table, payload) {
 
-  if(refreshFlight){
-    refreshAgain=true;
+  if (!campaign) return;
+
+  // При полной загрузке выполняем контрольную
+  // синхронизацию, чтобы не потерять изменения.
+  if (refreshFlight) {
+    refreshAgain = true;
     return;
   }
 
-  const cache=table==='secrets'
-    ?secrets
-    :rows;
+  const cache = table === 'secrets'
+    ? secrets
+    : rows;
 
-  const type=payload.eventType;
+  const type = payload.eventType;
 
-  if(type==='DELETE'){
+  if (type === 'DELETE') {
 
-    const id=payload.old?.id;
+    const id = payload.old?.id;
 
-    if(!id){
+    if (!id) {
       scheduleRefresh();
       return;
     }
 
-    const index=cache.findIndex(
-      item=>item.id===id
+    const index = cache.findIndex(
+      item => item.id === id
     );
 
-    if(index===-1)return;
+    if (index === -1) return;
 
-    cache.splice(index,1);
+    cache.splice(index, 1);
 
-  }else{
+  } else {
 
-    const record=payload.new;
+    const record = payload.new;
 
-    if(!record?.id){
+    if (!record?.id) {
       scheduleRefresh();
       return;
     }
 
-    if(record.campaign!==campaign.id){
+    if (record.campaign !== campaign.id) {
       return;
     }
 
     if(table==='entries' && record.hidden && !master()){
-
-      const i=cache.findIndex(
-        r=>r.id===record.id
-      );
-
+      const i=cache.findIndex(r=>r.id===record.id);
       if(i>=0)cache.splice(i,1);
+      paint();return;
+    }
 
-      paint();
+    if (table === 'secrets' && !master()) {
       return;
     }
 
-    if(table==='secrets' && !master()){
-      return;
+    const index = cache.findIndex(
+      item => item.id === record.id
+    );
+
+    if (index === -1) {
+      cache.push(record);
+    } else {
+      cache[index] = record;
     }
 
-    mergeRecord(table,record);
+    cache.sort((a, b) =>
+      String(a.created_at).localeCompare(
+        String(b.created_at)
+      )
+    );
   }
 
-  if(editing || boardInteracting)return;
+  // Не прерываем редактирование и перетаскивание.
+  if (editing || boardInteracting) return;
 
   paint();
 }
 
-// ========================================
-// ОТКРЫТИЕ КАМПАНИИ
-// ========================================
 
 async function open(id){
 
@@ -330,38 +342,40 @@ async function open(id){
   const current=()=>
     generation===g && channel===ch;
 
-  function subscribeTable(table){
-
-    for(const event of ['INSERT','UPDATE']){
-
-      ch.on('postgres_changes',{
+  
+  function subscribeTable(table) {
+  
+    for (const event of ['INSERT', 'UPDATE']) {
+  
+      ch.on('postgres_changes', {
         event,
-        schema:'public',
+        schema: 'public',
         table,
-        filter:'campaign=eq.'+id
-
-      },payload=>{
-
-        if(!current())return;
-
-        applyRealtime(table,payload);
-
+        filter: 'campaign=eq.' + id
+  
+      }, payload => {
+  
+        if (!current()) return;
+  
+        applyRealtime(table, payload);
+  
       });
     }
-
-    ch.on('postgres_changes',{
-      event:'DELETE',
-      schema:'public',
+  
+    ch.on('postgres_changes', {
+      event: 'DELETE',
+      schema: 'public',
       table
-
-    },payload=>{
-
-      if(!current())return;
-
-      applyRealtime(table,payload);
-
+  
+    }, payload => {
+  
+      if (!current()) return;
+  
+      applyRealtime(table, payload);
+  
     });
   }
+
 
   subscribeTable('entries');
 
@@ -419,10 +433,10 @@ async function refresh(){
           .order('created_at'),
 
         master()
-          ?db.from('secrets')
+          ? db.from('secrets')
               .select('*')
               .eq('campaign',c)
-          :Promise.resolve({data:[]})
+          : Promise.resolve({data:[]})
 
       ]);
 
@@ -454,9 +468,7 @@ async function refresh(){
   }
 }
 
-// ========================================
-// ВОССТАНОВЛЕНИЕ СОЕДИНЕНИЯ
-// ========================================
+// Обновление после восстановления сети.
 
 window.addEventListener(
   'online',
@@ -479,10 +491,11 @@ document.addEventListener(
 // ========================================
 
 function render(){
+  const previousScroll=document.querySelector('#board-scroll');
+  const scrollX=previousScroll?.scrollLeft||0, scrollY=previousScroll?.scrollTop||0;
+  syncBoard=null;
 
   if(!campaign)return;
-
-  syncBoard=null;
 
   const all=[...rows,...secrets];
 
@@ -530,12 +543,12 @@ function render(){
     ${tab==='note'?`
 
       <p>
-        Перетаскивайте карточки,
+        Перетаскивайте карточки за заголовок,
         изменяйте их размеры
         или соединяйте попарно.
       </p>
 
-      <div id="board">
+      <div id="board-scroll"><div id="board">
 
         <svg
           id="lines"
@@ -546,10 +559,9 @@ function render(){
             pointer-events:none">
         </svg>
 
-        ${rows.filter(x=>x.kind==='note')
-          .map(cardMarkup).join('')}
+        ${rows.filter(x=>x.kind==='note').map(cardMarkup).join('')}
 
-      </div>
+      </div></div>
 
     `:all.filter(x=>x.kind===tab).map(x=>`
 
@@ -595,7 +607,11 @@ function render(){
 
   `;
 
-  if(tab==='note')board();
+  if(tab==='note'){
+    board();
+    const viewport=document.querySelector('#board-scroll');
+    viewport.scrollLeft=scrollX; viewport.scrollTop=scrollY;
+  }
 }
 
 // ========================================
@@ -758,10 +774,9 @@ app.addEventListener('submit',e=>{
           ?'secrets'
           :'entries';
 
-      const latest=[...rows,...secrets]
-        .find(r=>r.id===x.id);
-
-      const meta={...(latest?.meta||x.meta)};
+      const latest=[...rows,...secrets].find(r=>r.id===x.id);
+      if(x.id&&!latest)throw Error('Запись была удалена');
+      const meta={...(latest||x).meta};
 
       for(const k of [
         'status',
@@ -810,7 +825,6 @@ app.addEventListener('submit',e=>{
       ));
 
       editing=null;
-
       document.querySelector('#editor').innerHTML='';
 
       await refresh();
@@ -987,7 +1001,6 @@ app.addEventListener('click',e=>{
 
       link=!link;
       selected=null;
-      editing=null;
 
       render();
 
@@ -1008,14 +1021,6 @@ app.addEventListener('click',e=>{
           :'entries'
 
       ).delete().eq('id',id));
-
-      editing=null;
-
-      const editorElement=document.querySelector('#editor');
-
-      if(editorElement){
-        editorElement.innerHTML='';
-      }
 
       await refresh();
 
@@ -1058,7 +1063,6 @@ app.addEventListener('click',e=>{
       }));
 
       tab='note';
-      editing=null;
 
       await refresh();
 
@@ -1069,45 +1073,38 @@ app.addEventListener('click',e=>{
 });
 
 // ========================================
-// ШАБЛОН КАРТОЧКИ
-// ========================================
-
-function cardMarkup(x){
-
-  return `
-
-    <div
-
-      class="note ${selected===x.id?'selected':''}"
-
-      data-id="${x.id}"
-
-      style="
-        left:${Number(x.meta.x)||0}px;
-        top:${Number(x.meta.y)||0}px;
-        width:${Number(x.meta.w)||180}px;
-        height:${Number(x.meta.h)||140}px;
-        box-sizing:border-box;
-        overflow:auto;
-        touch-action:none;
-      ">
-
-      <b>${esc(x.title)}</b>
-
-      <p>${esc(x.body)}</p>
-
-      ${button('✎','edit:'+x.id)}
-
-      ${button('×','delete:'+x.id)}
-
-    </div>
-
-  `;
-}
-
-// ========================================
 // ДЕТЕКТИВНАЯ ДОСКА
 // ========================================
+
+function cardMarkup(x){return `
+
+          <div
+
+            class="note ${selected===x.id?'selected':''}"
+
+            data-id="${x.id}"
+
+            style="
+              left:${Number(x.meta.x)||0}px;
+              top:${Number(x.meta.y)||0}px;
+              width:${Number(x.meta.w)||180}px;
+              height:${Number(x.meta.h)||140}px;
+              box-sizing:border-box;
+              overflow:auto;
+              touch-action:auto;
+            ">
+
+            <b>${esc(x.title)}</b>
+
+            <p>${esc(x.body)}</p>
+
+            ${button('✎','edit:'+x.id)}
+
+            ${button('×','delete:'+x.id)}
+
+          </div>
+
+        `;}
 
 function board(){
 
@@ -1118,7 +1115,7 @@ function board(){
 
   b.style.position='relative';
   b.style.overflow='hidden';
-  b.style.touchAction='none';
+  b.style.touchAction='auto';
 
   svg.style.inset='0';
   svg.style.pointerEvents='none';
@@ -1130,9 +1127,7 @@ function board(){
       Math.min(v,Math.max(min,max))
     );
 
-  // ======================================
-  // ОТРИСОВКА СВЯЗЕЙ
-  // ======================================
+  // Отрисовка связей.
 
   function draw(){
 
@@ -1177,11 +1172,8 @@ function board(){
       }).join('');
   }
 
-  // ======================================
-  // КООРДИНАТЫ И РАЗМЕРЫ КАРТОЧКИ
-  // ======================================
-
   function position(el,x){
+    // Восстановление размеров.
 
     el.style.width=clamp(
 
@@ -1197,11 +1189,13 @@ function board(){
 
       Number(x.meta.h)||140,
 
-      Math.min(90,b.clientHeight),
+      Math.min(140,b.clientHeight),
 
       b.clientHeight
 
     )+'px';
+
+    // Восстановление координат.
 
     el.style.left=clamp(
 
@@ -1225,10 +1219,6 @@ function board(){
 
   }
 
-  // ======================================
-  // НАСТРОЙКА КАРТОЧКИ
-  // ======================================
-
   function setup(el){
 
     const x=rows.find(
@@ -1242,14 +1232,14 @@ function board(){
       position:'absolute',
       cursor:'grab',
       userSelect:'none',
-      touchAction:'none',
+      touchAction:'auto',
       boxSizing:'border-box',
       minWidth:'0',
       minHeight:'0',
       maxWidth:'none',
       maxHeight:'none',
       overflow:'hidden',
-      paddingBottom:'26px'
+      paddingBottom:'46px'
 
     });
 
@@ -1260,6 +1250,7 @@ function board(){
     const content=document.createElement('div');
 
     content.style.height='100%';
+    content.style.touchAction='pan-y';
     content.style.overflow='auto';
     content.style.overflowWrap='anywhere';
 
@@ -1269,7 +1260,11 @@ function board(){
 
     }
 
+    const heading=content.querySelector('b');
+    heading.classList.add('drag-handle');
+    el.appendChild(heading);
     el.appendChild(content);
+    content.style.height='calc(100% - 44px)';
 
     // Уголок изменения размера.
 
@@ -1286,13 +1281,13 @@ function board(){
       position:'absolute',
       right:'0',
       bottom:'0',
-      width:'24px',
-      height:'24px',
+      width:'44px',
+      height:'44px',
       cursor:'nwse-resize',
       background:'#bda477',
       color:'#59432b',
       textAlign:'center',
-      lineHeight:'24px',
+      lineHeight:'44px',
       fontSize:'17px',
       touchAction:'none',
       userSelect:'none',
@@ -1302,21 +1297,21 @@ function board(){
 
     el.appendChild(handle);
 
-    // ====================================
-    // НАЧАЛО ВЗАИМОДЕЙСТВИЯ
-    // ====================================
+    // Начало взаимодействия.
 
     el.onpointerdown=e=>{
 
       if(e.target.closest('button'))return;
 
-      if(e.button!==0)return;
+      if(!e.isPrimary || (e.pointerType==='mouse' && e.button!==0))return;
 
       if(boardInteracting || busy || editing)return;
 
       const resizing=
 
         e.target.closest('.resize-handle');
+
+      if(!resizing && !e.target.closest('.drag-handle'))return;
 
       // Соединение карточек.
 
@@ -1403,9 +1398,7 @@ function board(){
       let frame=null;
       let finished=false;
 
-      // ==================================
-      // ИЗМЕНЕНИЕ КООРДИНАТ И РАЗМЕРОВ
-      // ==================================
+      // Изменение координат или размеров.
 
       function applyPosition(dx,dy){
 
@@ -1429,7 +1422,7 @@ function board(){
 
             oldH+dy,
 
-            Math.min(90,maxH),
+            Math.min(140,maxH),
 
             maxH
 
@@ -1463,9 +1456,7 @@ function board(){
 
       }
 
-      // ==================================
-      // ПЛАВНОЕ ПЕРЕМЕЩЕНИЕ
-      // ==================================
+      // Плавное перемещение.
 
       function move(v){
 
@@ -1491,9 +1482,7 @@ function board(){
 
       }
 
-      // ==================================
-      // ЗАВЕРШЕНИЕ ПЕРЕМЕЩЕНИЯ
-      // ==================================
+      // Завершение перемещения.
 
       async function finish(v){
 
@@ -1556,89 +1545,30 @@ function board(){
           r=>r.id===x.id
 
         );
-
-        if(!latest){
-
-          boardInteracting=false;
-
-          paint();
-
-          return;
-        }
+        if(!latest){boardInteracting=false;paint();return;}
 
         const meta={
 
           ...latest.meta,
 
-          ...(resizing
-
-            ?{
-              w:el.offsetWidth,
-              h:el.offsetHeight
-            }
-
-            :{
-              x:el.offsetLeft,
-              y:el.offsetTop
-            })
+          ...(resizing ? {w:el.offsetWidth,h:el.offsetHeight} : {x:el.offsetLeft,y:el.offsetTop})
 
         };
 
-        // Сохраняем только изменённую карточку.
-
         try{
-
-          if(
-
-            v.type==='pointerup' &&
-
-            (
-              oldX!==el.offsetLeft ||
-              oldY!==el.offsetTop ||
-              oldW!==el.offsetWidth ||
-              oldH!==el.offsetHeight
-            )
-
-          ){
-
-            const saved=check(
-
-              await db.from('entries')
-
-                .update({meta})
-
-                .eq('id',x.id)
-
-                .eq('campaign',campaign.id)
-
-                .select()
-
-                .single()
-
-            );
-
+          if(v.type==='pointerup' && (oldX!==el.offsetLeft || oldY!==el.offsetTop || oldW!==el.offsetWidth || oldH!==el.offsetHeight)){
+            const saved=check(await db.from('entries').update({meta})
+              .eq('id',x.id).eq('campaign',campaign.id).select().single());
             mergeRecord('entries',saved);
-
-            if(refreshFlight){
-
-              refreshAgain=true;
-
-            }
-
+            // Reconcile if an incoming event overlapped this write.
+            if(refreshFlight)refreshAgain=true;
           }
-
         }catch(e){
-
           err.textContent=e.message;
-
           scheduleRefresh();
-
         }finally{
-
           boardInteracting=false;
-
           paint();
-
         }
 
       }
@@ -1663,101 +1593,29 @@ function board(){
 
   }
 
-  // ======================================
-  // ЧАСТИЧНОЕ ОБНОВЛЕНИЕ ДОСКИ
-  // ======================================
-
   function reconcile(){
-
-    const notes=rows.filter(
-      r=>r.kind==='note'
-    );
-
-    const existing=new Map(
-
-      [...b.querySelectorAll('.note')]
-
-        .map(el=>[
-          el.dataset.id,
-          el
-        ])
-
-    );
-
-    const ids=new Set(
-      notes.map(r=>r.id)
-    );
-
-    // Удаляем отсутствующие карточки.
-
-    for(const [id,el] of existing){
-
-      if(!ids.has(id)){
-
-        el.remove();
-
-      }
-
-    }
-
-    if(selected && !ids.has(selected)){
-
-      selected=null;
-
-    }
-
-    // Добавляем новые и обновляем существующие.
-
+    const notes=rows.filter(r=>r.kind==='note');
+    const existing=new Map([...b.querySelectorAll('.note')].map(el=>[el.dataset.id,el]));
+    const ids=new Set(notes.map(r=>r.id));
+    for(const [id,el] of existing)if(!ids.has(id))el.remove();
+    if(selected && !ids.has(selected))selected=null;
     for(const x of notes){
-
       let el=existing.get(x.id);
-
       if(!el){
-
-        b.insertAdjacentHTML(
-          'beforeend',
-          cardMarkup(x)
-        );
-
+        b.insertAdjacentHTML('beforeend',cardMarkup(x));
         el=b.lastElementChild;
-
         setup(el);
-
       }
-
-      el.classList.toggle(
-        'selected',
-        selected===x.id
-      );
-
-      const title=el.querySelector('b');
-
-      const body=el.querySelector('p');
-
-      if(title.textContent!==String(x.title??'')){
-
-        title.textContent=x.title??'';
-
-      }
-
-      if(body.textContent!==String(x.body??'')){
-
-        body.textContent=x.body??'';
-
-      }
-
+      el.classList.toggle('selected',selected===x.id);
+      const title=el.querySelector('b'),body=el.querySelector('p');
+      if(title.textContent!==String(x.title??''))title.textContent=x.title??'';
+      if(body.textContent!==String(x.body??''))body.textContent=x.body??'';
       position(el,x);
-
     }
-
     draw();
-
   }
-
   b.querySelectorAll('.note').forEach(setup);
-
   syncBoard=reconcile;
-
   draw();
 
 }
